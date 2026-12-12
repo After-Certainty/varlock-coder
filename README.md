@@ -1,2 +1,111 @@
 # varlock-coder
-Experimental integration of Varlock and Coder, exploring secure credential mediation, workload identity, and portable runtime requirements for AI agent development environments.
+
+Independent, open-source experiment investigating whether [Varlock](https://varlock.dev/) credential mediation can fulfill the needs of AI agents that run inside [Coder](https://github.com/coder/coder)-provisioned development environments.
+
+This repository is a foundation and roadmap. It does not yet demonstrate Coder compatibility, agent credential isolation, ordinary CLI fulfillment, or Runtime Conditions interoperability.
+
+## Motivation
+
+AI coding agents in remote development environments often need to call authenticated APIs. Giving those agents the underlying credential puts durable authority inside an untrusted, prompt-injectable process.
+
+Varlock’s credential proxy is designed to give an untrusted process placeholders and apply the real credential at the network boundary. Coder owns provisioning and lifecycle of the development environment. The open question is whether those two systems can be composed so that an agent can exercise authorized operations without obtaining the underlying credential, and whether later work can optionally drive that fulfillment from portable [Runtime Conditions](https://runtimeconditions.github.io/) demand.
+
+The longer-term objective is reproducible implementation evidence that can inform collaboration among the Runtime Conditions, Varlock, and Coder communities. This project does not presuppose changes to those communities’ architectures.
+
+## Status
+
+**Experimental. V0 foundation complete in this pull request; V1 has not started.**
+
+This repository now has documentation, architectural principles, contribution conventions, experimental methodology, and minimal CI. Merge of the reviewed foundation pull request is still required before V1. No workspace template, Varlock installation, isolation boundary, CLI fulfillment path, agent runtime, or Runtime Conditions adapter has been implemented here.
+
+See [ROADMAP.md](ROADMAP.md) for the sequential milestones and [experiments/README.md](experiments/README.md) for the experiment index.
+
+## Relationship to related projects
+
+| Project | Relationship |
+| --- | --- |
+| [Varlock](https://varlock.dev/) | Owns credential resolution, placeholder isolation, and proxy mediation. This repo investigates using released Varlock tooling. It does not reimplement Varlock. |
+| [Coder](https://github.com/coder/coder) | Owns development-environment provisioning and lifecycle. This repo investigates isolated Coder workspaces. It does not replace Coder. |
+| [Coder Registry](https://github.com/coder/registry) | Possible later distribution path for reusable Coder modules, only after experiments show a recurring need. |
+| [Runtime Conditions](https://github.com/runtimeconditions/spec) | Describes portable workload demand. Integration is optional. This repo will not invent a new Runtime Conditions extension as part of the initial sequence. |
+| [rc-demos Varlock credential fulfillment](https://github.com/runtimeconditions/rc-demos/tree/main/varlock-credential-fulfillment) | External evidence that a validated Runtime Conditions Profile and an isolated Docker guest can exercise Varlock-mediated API access. That evidence is not a Coder result and is not this repository’s experiment. |
+| [PADE](https://github.com/After-Certainty/pade), [pade-coder](https://github.com/After-Certainty/pade-coder), [rc-pade](https://github.com/After-Certainty/rc-pade) | Reference experiments for repository discipline, Coder workspace patterns, and later identity lessons. They are not runtime dependencies. This project does not copy PADE protocol, capability, or broker assumptions. |
+
+Varlock also provides schema validation, local encryption, secret-provider plugins, leak scanning, and `varlock run`. Those features can inject resolved values into a trusted process. That is configuration delivery. It is not the credential-mediation path this project investigates. The relevant Varlock surface is `varlock proxy`.
+
+## Architectural responsibilities
+
+1. Coder owns development environment provisioning and lifecycle.
+2. Varlock owns credential mediation and proxy behavior.
+3. Runtime Conditions describes portable workload demand.
+4. Identity providers establish workload identity.
+5. Operators own authorization policy, credential configuration, and trust decisions.
+6. Agent frameworks consume the resulting development environment.
+7. The underlying credential should remain outside the agent’s trust boundary wherever mediation is supported.
+8. Runtime Conditions integration must remain optional.
+9. PADE must not become a runtime dependency.
+10. Existing tools and interfaces should be preferred over new abstractions.
+
+These layers remain distinct:
+
+- Declared demand
+- Authentication
+- Authorization
+- Credential storage
+- Credential mediation
+- Capability fulfillment
+- Workspace lifecycle
+
+Conceptual architecture and trust boundaries are in [docs/architecture.md](docs/architecture.md).
+
+## Current implementation
+
+| Area | Status |
+| --- | --- |
+| Repository documentation and agent conventions | This milestone |
+| Minimal documentation/hygiene CI | This milestone |
+| Varlock operation in a Coder workspace | Not started |
+| Agent credential trust boundary | Not started |
+| Ordinary CLI fulfillment | Not started |
+| AI agent consumption | Not started |
+| Runtime Conditions interoperability | Not started |
+| Reusable Coder modules | Not started |
+| Remote proxy / workload identity | Not started |
+
+No Coder template in this repository is active. No live Coder, cloud, or broker infrastructure is created or modified by V0.
+
+## Documentation
+
+- [AGENTS.md](AGENTS.md) — repository-wide instructions for coding agents
+- [ROADMAP.md](ROADMAP.md) — authoritative planned work
+- [docs/README.md](docs/README.md) — documentation index
+- [docs/architecture.md](docs/architecture.md) — conceptual architecture, trust boundaries, and open questions
+- [experiments/README.md](experiments/README.md) — experiment index and evidence rules
+
+## Security limitations
+
+No isolation or interoperability property is claimed by this repository yet.
+
+Installing Varlock beside an unrestricted agent process does not establish credential isolation. Upstream Varlock documentation describes the credential proxy as a preview whose flags and behavior may change, and states that a same-host, same-user proxy raises the bar rather than drawing a hard boundary. A determined process with the same user identity can still attempt to reach credential sources, bypass proxy environment variables, or leave the proxy’s process tree.
+
+Additional documented Varlock limitations that this project must treat as open constraints, not solved properties:
+
+- Default proxy egress is permissive and does not contain destinations.
+- Only proxy-aware clients are covered. A client that ignores proxy or CA environment variables bypasses mediation.
+- Response and stream scrubbing is defense in depth, not a security boundary.
+- Wire injection currently requires a verified public-TLS upstream.
+- Interactive terminal output is not redacted by default.
+- `@proxy=passthrough` injects the real credential into the child and is incompatible with an isolation claim.
+- Remote proxy mode uses a shared data-plane token. That token is authority to use the broker, not workload identity.
+
+Output redaction, placeholder values, and schema hygiene do not replace an enforced trust boundary. Declared operations are not the same thing as enforced authorization.
+
+Never commit credentials, tokens, private keys, or identity JWTs. Never print credential values in logs or evidence. Do not provision, modify, or destroy live infrastructure without explicit operator approval.
+
+## Independent project
+
+This is an independent experiment. It is not an official Varlock, Cloudflare, Coder, Runtime Conditions, or PADE project. Upstream names are used to describe the systems under investigation, not to claim endorsement.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).
