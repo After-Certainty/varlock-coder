@@ -42,3 +42,54 @@ terraform.rc
 # Optional: ignore plan files saved before destroying Terraform configuration
 # Uncomment the line below if you want to ignore planout files.
 # planout
+
+# Credentials, tokens, and private keys
+.env
+.env.*
+!.env.schema
+!.env.example
+.env.local
+.env.*.local
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+credentials.json
+service-account*.json
+*-credentials.json
+*.jwt
+
+# Varlock local secret material, caches, and proxy private state
+.varlock/
+.varlock-proxy/
+**/ca-key.pem
+**/varlock-cache/
+env.d.ts
+
+# Coder / cloud session material
+.coder/
+*.tfplan
+kubeconfig
+.gcloud/
+
+# Experiment runtime artifacts and local harness state
+experiments/**/generated/
+experiments/**/runs/
+experiments/**/owned-resources.env
+experiments/**/.tmp/
+experiments/**/.stage/
+experiments/**/evidence/.*.buf.md
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
+
+# Logs and local scratch
+*.log
+tmp/
+.cache/
