@@ -14,9 +14,9 @@ The longer-term objective is reproducible implementation evidence that can infor
 
 ## Status
 
-**Experimental. Milestone V0 only.**
+**Experimental. V0 foundation complete in this pull request; V1 has not started.**
 
-This pull request establishes repository documentation, architectural principles, contribution conventions, experimental methodology, and minimal CI. No workspace template, Varlock installation, isolation boundary, CLI fulfillment path, agent runtime, or Runtime Conditions adapter has been implemented here.
+This repository now has documentation, architectural principles, contribution conventions, experimental methodology, and minimal CI. Merge of the reviewed foundation pull request is still required before V1. No workspace template, Varlock installation, isolation boundary, CLI fulfillment path, agent runtime, or Runtime Conditions adapter has been implemented here.
 
 See [ROADMAP.md](ROADMAP.md) for the sequential milestones and [experiments/README.md](experiments/README.md) for the experiment index.
 

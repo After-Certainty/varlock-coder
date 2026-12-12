@@ -38,6 +38,7 @@ V0 is repository foundation only. Do not begin V1 or later implementation in the
 - Preserve historical experiment results, including failed experiments that provide useful evidence.
 - Prefer existing tools and interfaces. Avoid premature abstraction, new protocols, new libraries, and new repositories unless evidence shows they are necessary.
 - If existing tools cannot establish a required boundary, record the limitation. Do not weaken acceptance criteria to claim success.
+- A completed investigation is not a successful security gate. A recorded isolation failure does not satisfy later milestones that require that boundary.
 - Runtime Conditions integration remains optional. Do not introduce a new Runtime Conditions extension without a separate design decision and community discussion.
 - PADE, pade-coder, and rc-pade may inform method and later identity lessons. They must not become runtime dependencies, and PADE-specific protocol assumptions must not be copied into this project.
 

@@ -18,7 +18,7 @@ This roadmap does not implement Varlock, Coder, Runtime Conditions, or PADE beha
 
 | Milestone | Status | Question |
 | --- | --- | --- |
-| [V0](#v0--repository-foundation) | `IN PROGRESS` | Can the repository establish documentation, conventions, architecture, experimental method, and minimal CI without starting implementation? |
+| [V0](#v0--repository-foundation) | `COMPLETE` | Can the repository establish documentation, conventions, architecture, experimental method, and minimal CI without starting implementation? |
 | [V1](#v1--varlock-operation-in-a-coder-environment) | `PLANNED` | Can the currently released Varlock credential proxy operate successfully within infrastructure provisioned by Coder? |
 | [V2](#v2--agent-credential-trust-boundary) | `PLANNED` | Can an agent exercise authorized operations through Varlock without obtaining the underlying credential or bypassing the intended enforcement boundary? |
 | [V3](#v3--ordinary-cli-fulfillment) | `PLANNED` | Can existing command-line tools exercise authorized capabilities through Varlock without application-specific changes? |
@@ -27,7 +27,7 @@ This roadmap does not implement Varlock, Coder, Runtime Conditions, or PADE beha
 | [V6](#v6--reusable-coder-integration) | `PLANNED` | Which components, if any, warrant reusable Coder modules? |
 | [V7](#v7--remote-proxy-and-workload-identity) | `PLANNED` | Can a remotely deployed Varlock credential proxy authenticate workloads using their existing runtime identity rather than shared broker credentials? |
 
-V0 remains `IN PROGRESS` until this foundation pull request is reviewed and merged. After merge, a later change should mark V0 `COMPLETE` if the reviewed foundation is accepted.
+V0 is marked `COMPLETE` in this foundation pull request because the documentation, conventions, architecture notes, experiment index, and hygiene CI are present and CI has passed. Merge of that reviewed pull request is still required before V1 starts. Do not open a separate bookkeeping milestone solely to flip the V0 status after merge.
 
 ## Governing principles
 
@@ -88,7 +88,7 @@ Avoid creating new repositories, libraries, protocols, or abstractions without e
 
 ## V0 — Repository foundation
 
-**Status:** `IN PROGRESS`
+**Status:** `COMPLETE`
 
 ### Architectural question
 
@@ -146,7 +146,7 @@ Later experiments need a stable foundation: shared vocabulary, explicit ownershi
 
 ### Decision gate
 
-Merge of the reviewed foundation pull request, with CI passing, is required before V1 starts. V1 should begin from the latest merged default branch.
+V0 documentation and CI evidence are recorded in this foundation pull request, and the milestone is marked `COMPLETE` here. Merge of that reviewed pull request is still required before V1 starts. V1 should begin from the latest merged default branch. A later status-only pull request is not required.
 
 ---
 
@@ -290,7 +290,16 @@ Upstream Varlock docs describe candidate mechanisms such as Linux `--sandbox=doc
 
 ### Decision gate
 
-Proceed to V3 only if V2 demonstrates the stated isolation properties, or explicitly records that existing tools cannot establish the boundary. V3 must not proceed on a weakened isolation claim.
+A completed V2 investigation is not the same thing as a successful security gate.
+
+Proceed to normal V3 and V4 work only if V2 demonstrates the stated isolation properties. If existing tools cannot establish the boundary, record the limitation, leave the security prerequisite unsatisfied, and do not start ordinary CLI or agent-consumption milestones that depend on that boundary.
+
+A recorded V2 failure may lead only to one of the following, each requiring a separate reviewed decision:
+
+- a revised V2 boundary experiment that still uses the original acceptance criteria
+- a compatibility-only investigation that makes no isolation claim and does not satisfy V3 or V4 security prerequisites
+
+Do not weaken V2 acceptance criteria, and do not treat a recorded isolation failure as permission to continue the normal V3/V4 sequence.
 
 ---
 
@@ -317,7 +326,8 @@ Upstream Varlock notes say Go tools including `gh` work with the proxy on Linux 
 
 ### Dependencies
 
-- V2 complete, with intact isolation properties or a recorded inability that the subsequent work explicitly accepts
+- V2 isolation properties successfully demonstrated and still intact
+- A recorded V2 isolation failure does not satisfy this dependency
 - Narrowly scoped, disposable authority for live tests
 - Explicit operator approval for live API use
 
@@ -355,7 +365,7 @@ Upstream Varlock notes say Go tools including `gh` work with the proxy on Linux 
 
 ### Decision gate
 
-Proceed to V4 only if an ordinary CLI can use the V2 boundary, or if the experiment records a demonstrated incompatibility and a reviewed decision to continue with a different CLI or a documented limitation.
+Proceed to V4 only if V2 isolation remains intact and an ordinary CLI can use that boundary. If the chosen CLI is incompatible, a reviewed decision may select a different CLI or record the limitation. A V2 isolation failure still blocks V4. CLI incompatibility is not a substitute for the V2 security gate.
 
 ---
 
@@ -382,7 +392,8 @@ The project’s longer-term question is whether agents in Coder environments can
 ### Dependencies
 
 - V3 complete
-- V2 isolation properties still intact
+- V2 isolation properties successfully demonstrated and still intact
+- A recorded V2 isolation failure does not satisfy this dependency
 - Explicit operator approval for live agent and API use
 - Disposable, narrowly scoped authority
 

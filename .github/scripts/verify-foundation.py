@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Repository hygiene and documentation checks for the V0 foundation."""
+"""Ongoing repository hygiene and documentation checks.
+
+These checks must remain valid after later milestones add experiment
+directories, modules, templates, or language/toolchain files. Milestone-specific
+scope rules belong in the roadmap and in that milestone's own validation.
+"""
 
 from pathlib import Path
 import re
@@ -23,23 +28,6 @@ required_files = [
 for rel in required_files:
     if not (root / rel).is_file():
         errors.append(f"missing required file: {rel}")
-
-forbidden_paths = [
-    "modules",
-    "templates",
-    "package.json",
-    "go.mod",
-    "pyproject.toml",
-    "requirements.txt",
-    "Cargo.toml",
-    "experiments/001-coder-varlock",
-    "experiments/002-agent-trust-boundary",
-    "experiments/003-cli-fulfillment",
-    "experiments/004-agent-consumption",
-]
-for rel in forbidden_paths:
-    if (root / rel).exists():
-        errors.append(f"V0 must not start later implementation path: {rel}")
 
 license_text = (root / "LICENSE").read_text(encoding="utf-8")
 if "Apache License" not in license_text or "Version 2.0, January 2004" not in license_text:
