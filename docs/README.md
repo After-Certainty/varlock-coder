@@ -8,4 +8,4 @@
 | [architecture.md](architecture.md) | Conceptual architecture, trust boundaries, and open questions |
 | [../experiments/README.md](../experiments/README.md) | Experiment index and evidence rules |
 
-This directory currently holds foundation documentation only. Implementation notes, template guides, and module contracts should appear later only if a milestone’s evidence requires them.
+This directory holds foundation documentation. V1 template notes live in [../templates/v1-coder-varlock/README.md](../templates/v1-coder-varlock/README.md). Module contracts should appear later only if a milestone’s evidence requires them.
