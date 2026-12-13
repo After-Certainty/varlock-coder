@@ -26,3 +26,6 @@ jobs:
 
       - name: Verify repository foundation
         run: python3 .github/scripts/verify-foundation.py
+
+      - name: V1 credential-free harness checks
+        run: bash experiments/001-coder-varlock/harness/tests/run_tests.sh

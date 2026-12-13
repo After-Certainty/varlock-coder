@@ -36,12 +36,14 @@ Re-check the current Varlock CLI release at live execution time. If a newer CLI 
 
 ## Reproduction instructions
 
-Repository scaffolding can be checked without credentials:
+Credential-free checks, including fake-CLI harness regressions:
 
 ```bash
 bash experiments/001-coder-varlock/harness/tests/run_tests.sh
 python3 .github/scripts/verify-foundation.py
 ```
+
+Those checks do not contact Coder, GCP, or GitHub. CI runs both.
 
 Live run, only after explicit operator approval, from an authenticated Coder CLI host outside `gcp-dev`:
 
@@ -51,7 +53,7 @@ export VARLOCK_V1_GITHUB_TOKEN=...   # disposable token; do not commit or print 
 bash experiments/001-coder-varlock/harness/run.sh
 ```
 
-The harness refuses to start without `VARLOCK_CODER_V1_LIVE=1`, refuses to run from `gcp-dev`, creates unique `v1c-*` template and workspace names, and destroys only those owned resources. The GitHub proxy exercise additionally requires a disposable `VARLOCK_V1_GITHUB_TOKEN`. Template provision, Varlock install, and stop/start can still be recorded without that token, but V1 acceptance remains incomplete until the controlled workload succeeds.
+The harness refuses to start without `VARLOCK_CODER_V1_LIVE=1`, refuses to run from `gcp-dev`, refuses colliding `v1c-*` names, records the authenticated owner and created resource IDs, and deletes only those IDs. Lookup or parse failures fail closed and retain the recovery manifest. Captured workspace output is scanned privately before display. The GitHub proxy exercise additionally requires a disposable `VARLOCK_V1_GITHUB_TOKEN`. Template provision, Varlock install, and stop/start can still be recorded without that token, but V1 acceptance remains incomplete until the controlled workload succeeds.
 
 ## Positive and negative acceptance cases
 
@@ -66,6 +68,9 @@ Negative / refusal, credential-free:
 
 - Live harness exits unless `VARLOCK_CODER_V1_LIVE=1`
 - Protected template `gcp-development` and workspace `gcp-dev` are refused
+- Colliding template or workspace names are refused and left intact
+- Cleanup fails closed on unavailable API responses, malformed JSON, ID mismatch, and resources that remain after delete
+- Captured output that contains the disposable token is not displayed or retained
 - Evidence is rejected if the disposable token appears in the captured log
 
 ## Sanitized evidence
