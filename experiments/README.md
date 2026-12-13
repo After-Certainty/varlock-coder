@@ -2,7 +2,7 @@
 
 Index of reproducible experiments for varlock-coder.
 
-V0 established the index, numbering convention, and evidence rules. Experiment 001 recorded a successful Varlock proxy exercise in a fresh Coder workspace. That result is compatibility evidence, not isolation.
+V0 established the index, numbering convention, and evidence rules. Experiment 001 recorded a successful Varlock proxy exercise in a fresh Coder workspace. That result is compatibility evidence, not isolation. Experiment 002 recorded a confined docker guest that used Varlock mediation without obtaining the underlying credential or bypassing the recorded enforcement boundary. Focused live run `20261213212247-2d4605` demonstrated the corrected fail-closed gate and HTTP 403 control-plane denial. Historical run `20261213052411-2fa6e7` is preserved.
 
 ## Index
 
@@ -10,6 +10,7 @@ V0 established the index, numbering convention, and evidence rules. Experiment 0
 | --- | --- | --- | --- | --- |
 | — | — | V0 | No experiment | Repository foundation only |
 | 001 | [001-coder-varlock](001-coder-varlock/README.md) | V1 | Recorded | Proxy `curl` to GitHub succeeded; cleanup completed; isolation not claimed |
+| 002 | [002-agent-trust-boundary](002-agent-trust-boundary/README.md) | V2 | Recorded | Focused live run `20261213212247-2d4605` demonstrated confined-guest GitHub mediation, fail-closed launcher setup, and HTTP 403 control-plane denial |
 
 Suggested later directories, created only when the corresponding milestone starts:
 
