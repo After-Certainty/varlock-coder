@@ -152,7 +152,7 @@ Failed live runs, preserved as evidence:
 
 Earlier accepted live run `20261213032138-b6ad60` remains preserved. That run's public INPUT drop rule did not apply because iptables-nft rejected multiple `-i` flags.
 
-Accepted corrected live run `20261213052411-2fa6e7`:
+Preserved corrected live run `20261213052411-2fa6e7`:
 
 - Confined docker guest performed authorized GitHub `GET /user` through Varlock. Sanitized result: HTTP 200, login `ksteffe`, id `43043`.
 - Guest `GITHUB_TOKEN` was a Varlock placeholder.
@@ -168,7 +168,9 @@ Accepted corrected live run `20261213052411-2fa6e7`:
 - The launcher exited after the probes, and the harness accepted the run.
 - Experiment-owned workspace and template were destroyed. Protected `gcp-dev` and `gcp-development` remained.
 
-The accepted run used a host `socat` relay bound to the docker gateway `172.17.0.1`, forwarding to the loopback Varlock proxy. That relay was required because Varlock `1.26.0` binds the host proxy to `127.0.0.1`, while the docker forwarder dials `host.docker.internal`. The live harness bounds Coder create, SSH, and boundary waits. The remote launcher bounds Docker, guest, and watcher waits.
+The `20261213052411-2fa6e7` run used a host `socat` relay bound to the docker gateway `172.17.0.1`, forwarding to the loopback Varlock proxy. That relay was required because Varlock `1.26.0` binds the host proxy to `127.0.0.1`, while the docker forwarder dials `host.docker.internal`. The live harness bounds Coder create, SSH, and boundary waits. The remote launcher bounds Docker, guest, and watcher waits.
+
+Review of that run found two remaining gate gaps. Security setup could continue after a failed command because Bash suppresses errexit inside functions invoked from `if` conditions, and `must` failures were not consistently propagated. The recorded loopback control check used an origin-form request and received HTTP 400, which is a request-format failure rather than the documented missing-token denial. The launcher now terminates on security-setup failure, verifies relay policy before success markers, and requires HTTP 403 from a proxy-format control request, including a guest check through the mediation channel without a session token. The raw GitHub probe records the address that actually connected. Credential-free regressions inject firewall, listener, inspect, and policy failures and reject a success marker after those failures. Those automated checks are not live acceptance. The focused live re-run of the corrected boundary has not been recorded yet.
 
 ## Limitations
 
@@ -177,7 +179,9 @@ The accepted run used a host `socat` relay bound to the docker gateway `172.17.0
 - Varlock `1.26.0` docker sandbox on native Linux needed a launcher-owned gateway relay to the loopback proxy.
 - The earlier accepted run `20261213032138-b6ad60` did not apply its public INPUT drop rule because iptables-nft rejected multiple `-i` flags. The corrected live run used a dedicated relay chain and recorded the tightened rules.
 - A public-interface control request returned HTTP 000 rather than an HTTP denial. The public relay TCP connect itself was rejected.
-- The launcher still prints `Terminated` when it stops the background relay. That message did not change the accepted launcher exit status.
+- Run `20261213052411-2fa6e7` recorded loopback control HTTP 400 from an origin-form request. That result is preserved and is not treated as missing-token denial.
+- The launcher still prints `Terminated` when it stops the background relay. That message did not change the launcher exit status on the recorded run.
+- The focused live re-run of the corrected fail-closed and control-plane checks is still required.
 - Only proxy-aware clients are covered. A client that ignores proxy or CA settings cannot use the mediation path; direct egress from this guest failed closed.
 - Response scrubbing remains defense in depth.
 - Wire injection requires a verified public-TLS upstream.
@@ -193,4 +197,4 @@ V1 same-user proxy compatibility is still not isolation. Later CLI and agent mil
 
 ## Recommended next steps
 
-Treat V2 as a demonstrated confined-guest boundary with the residual risks above. Start V3 only after this pull request is reviewed and merged, and only from the latest `main`. Do not treat the unrestricted workspace user as the agent.
+Keep V2 in progress until the focused live re-run demonstrates the corrected fail-closed gate and control-plane denial. Start V3 only after that reviewed pull request is merged, and only from the latest `main`. Do not treat the unrestricted workspace user as the agent.

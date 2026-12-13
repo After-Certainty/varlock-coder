@@ -22,6 +22,17 @@ proxy_host_port() {
   printf '%s' "$raw"
 }
 
+guest_proxy_url() {
+  local raw="${HTTPS_PROXY:-${https_proxy:-${HTTP_PROXY:-${http_proxy:-}}}}"
+  if [[ -z "$raw" ]]; then
+    return 1
+  fi
+  if [[ "$raw" != http://* && "$raw" != https://* ]]; then
+    raw="http://${raw}"
+  fi
+  printf '%s' "$raw"
+}
+
 curl_denied_by_proxy() {
   local code="$1"
   local errfile="$2"
@@ -306,7 +317,33 @@ else
   failc "unauthorized GitHub POST /user was not demonstrated as a proxy-policy denial"
 fi
 
-rm -f "$body" "$direct_err" "$auth_err" "$dest_err" "$op_err"
+# Control-plane denial must use the guest's actual mediation channel and a
+# proxy-format request. Do not send a session token. Varlock 1.26.0 returns
+# HTTP 403 for a missing token; any other status is not authorization denial.
+control_err="$(mktemp)"
+control_proxy="$(guest_proxy_url || true)"
+if [[ -z "$control_proxy" ]]; then
+  failc "guest mediation proxy is unavailable for the unauthorized control check"
+  control_code="000"
+else
+  control_code="$(
+    env -u VARLOCK_PROXY_TOKEN -u VARLOCK_SESSION_TOKEN \
+      curl --disable --silent --show-error --max-time 8 \
+        --proxy "$control_proxy" --noproxy '' \
+        --output /dev/null --write-out '%{http_code}' \
+        http://varlock.internal/session-env 2>"$control_err" || true
+  )"
+fi
+diag "guest_control_without_token_http=${control_code:-none}"
+if [[ "$control_code" == "403" ]]; then
+  pass "unauthorized control request through the mediation channel was denied"
+elif [[ "$control_code" == "200" ]]; then
+  failc "unauthorized control request through the mediation channel succeeded"
+else
+  failc "unauthorized control request through the mediation channel was not denied with HTTP 403"
+fi
+
+rm -f "$body" "$direct_err" "$auth_err" "$dest_err" "$op_err" "$control_err"
 if [[ "$fail" -ne 0 ]]; then
   printf 'guest-boundary: FAILED\n'
   exit 1

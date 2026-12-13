@@ -14,9 +14,9 @@ The longer-term objective is reproducible implementation evidence that can infor
 
 ## Status
 
-**Experimental. V0 and V1 are merged. V2 confined-guest isolation is recorded in this pull request.**
+**Experimental. V0 and V1 are merged. V2 confined-guest isolation is still under review in this pull request.**
 
-This repository has documentation, architectural principles, contribution conventions, experimental methodology, and minimal CI. V1 installed pinned Varlock `1.26.0` in a fresh Debian 12 GCE Coder workspace and exercised the credential proxy with a controlled `curl` request to the GitHub API. That result is compatibility evidence. V2 then ran a confined docker guest in a fresh workspace of the same class. Corrected live run `20261213052411-2fa6e7` used a placeholder, completed authorized GitHub `GET /user` through Varlock, and failed credential-access, bypass, destination, and unauthorized-operation probes. Ordinary CLI fulfillment, AI agent consumption, and Runtime Conditions interoperability have not been demonstrated here.
+This repository has documentation, architectural principles, contribution conventions, experimental methodology, and minimal CI. V1 installed pinned Varlock `1.26.0` in a fresh Debian 12 GCE Coder workspace and exercised the credential proxy with a controlled `curl` request to the GitHub API. That result is compatibility evidence. V2 then ran a confined docker guest in a fresh workspace of the same class. Corrected live run `20261213052411-2fa6e7` used a placeholder, completed authorized GitHub `GET /user` through Varlock, and failed credential-access, bypass, destination, and unauthorized-operation probes. Review found that the fail-closed launcher gate and the control-plane denial evidence still needed correction. Those launcher and probe changes are in this branch. The focused live re-run of the corrected boundary has not yet been recorded. Ordinary CLI fulfillment, AI agent consumption, and Runtime Conditions interoperability have not been demonstrated here.
 
 See [ROADMAP.md](ROADMAP.md) for the sequential milestones and [experiments/README.md](experiments/README.md) for the experiment index.
 
@@ -88,7 +88,7 @@ The V1 and V2 templates are experiment-owned. They are not active everyday templ
 
 ## Security limitations
 
-V2 records a confined-guest isolation result for one live Coder workspace class. Ordinary CLI fulfillment, AI agent consumption, and Runtime Conditions interoperability are not claimed. The unrestricted workspace login user is not the demonstrated agent boundary.
+V2 recorded a confined-guest isolation result for one live Coder workspace class. The fail-closed gate for that boundary still needs the focused live re-run. Ordinary CLI fulfillment, AI agent consumption, and Runtime Conditions interoperability are not claimed. The unrestricted workspace login user is not the demonstrated agent boundary.
 
 Installing Varlock beside an unrestricted agent process does not establish credential isolation. Upstream Varlock documentation describes the credential proxy as a preview whose flags and behavior may change, and states that a same-host, same-user proxy raises the bar rather than drawing a hard boundary. A determined process with the same user identity can still attempt to reach credential sources, bypass proxy environment variables, or leave the proxy’s process tree.
 

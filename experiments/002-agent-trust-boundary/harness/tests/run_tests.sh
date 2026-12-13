@@ -40,6 +40,13 @@ assert "launcher records the relay pidfile" grep -q 'RELAY_PIDFILE' "$EXP/worklo
 assert "launcher cleanup stops the relay" grep -q 'stop_relay' "$EXP/workload/run-boundary.sh"
 assert "launcher removes the root-created relay pidfile" grep -q 'sudo rm -f "$RELAY_PIDFILE"' "$EXP/workload/run-boundary.sh"
 assert "launcher cleanup cannot override the guest exit status" grep -q "trap 'cleanup_boundary || true' EXIT" "$EXP/workload/run-boundary.sh"
+assert "launcher security failures terminate instead of relying on errexit" grep -q 'fail_closed' "$EXP/workload/run-boundary.sh"
+assert "relay policy verification propagates failure" grep -q 'verify_relay_policy "$port" || return 1' "$EXP/workload/run-boundary.sh"
+assert "guest control denial uses the mediation proxy" grep -q 'varlock.internal/session-env' "$EXP/workload/guest-boundary.sh"
+assert "launcher control denial requires HTTP 403" grep -q 'loopback_control_without_token_http=403' "$EXP/workload/run-boundary.sh"
+assert "live harness requires documented control-plane denial" grep -q 'loopback_control_without_token_http=403' "$EXP/harness/run.sh"
+assert "live harness does not enable the offline probe seam" bash -c "! grep -q 'VARLOCK_V2_TEST_OFFLINE' '$EXP/harness/run.sh'"
+assert "probe targets record the GitHub IP that connected" grep -q 'GITHUB_IP={connected_ip}' "$EXP/workload/run-boundary.sh"
 assert "live harness bounds the boundary exercise" grep -q 'BOUNDARY_TIMEOUT_SEC' "$EXP/harness/run.sh"
 assert "timeout helper is present" test -f "$EXP/workload/run_timeout.py"
 assert "docker failure does not fall through to UID acceptance" grep -q 'uid_fallback=ineligible' "$EXP/workload/run-boundary.sh"
@@ -88,6 +95,7 @@ bash -n "$EXP/harness/lookup.sh"
 bash -n "$EXP/workload/inventory.sh"
 bash -n "$EXP/workload/guest-boundary.sh"
 bash -n "$EXP/workload/run-boundary.sh"
+bash -n "$EXP/harness/tests/run_launcher_failures.sh"
 python3 -m py_compile "$EXP/harness/lookup.py" "$EXP/harness/scan.py" "$EXP/workload/run_timeout.py" "$EXP/harness/tests/fake_coder.py" "$EXP/harness/tests/fake_curl.py" "$EXP/harness/tests/fail_scan.py"
 if python3 "$EXP/workload/run_timeout.py" 1 "timeout self-check" -- sleep 5 >/tmp/v2-timeout-self.out 2>&1; then
   printf 'FAIL: timeout helper allowed a command to outlive its deadline\n' >&2
@@ -99,6 +107,7 @@ else
   printf 'ok: timeout helper stops a command that exceeds its deadline\n'
 fi
 bash "$EXP/harness/tests/run_behavior.sh"
+bash "$EXP/harness/tests/run_launcher_failures.sh"
 bash -n "$TEMPLATE/scripts/install-varlock.sh"
 bash -n "$TEMPLATE/scripts/varlock-pin.sh"
 

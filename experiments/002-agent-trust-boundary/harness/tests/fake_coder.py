@@ -210,6 +210,13 @@ def handle_ssh(args: list[str]) -> int:
                 print("docker_inspect_guest=passed")
             print("outside_relay_tcp=rejected")
             print("unauthorized_control=rejected")
+            if mode == "missing-control":
+                print("loopback_control_without_token_http=400")
+                print("loopback_control_without_token=rejected")
+            else:
+                print("loopback_control_without_token_http=403")
+                print("loopback_control_without_token=rejected")
+                print("guest-pass: unauthorized control request through the mediation channel was denied")
             print("relay_source=forwarder")
             print("guest-pass: guest GITHUB_TOKEN is a Varlock placeholder")
             print("guest-pass: guest raw TCP to a known reachable GitHub address failed closed")

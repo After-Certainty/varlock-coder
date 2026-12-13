@@ -381,6 +381,15 @@ else
 fi
 
 setup_case
+if run_harness "$CASE_DIR/out/missing-control.log" \
+  VARLOCK_V2_GITHUB_TOKEN="$SYNTH_TOKEN" FAKE_BOUNDARY_MODE=missing-control \
+  RUN_ID="control1" TEMPLATE_NAME="v2c-control1" WS_NAME="v2c-w-control1"; then
+  fail_case "control-plane evidence without HTTP 403 was accepted"
+else
+  pass "acceptance requires documented control-plane denial"
+fi
+
+setup_case
 hang_start="$(date +%s)"
 set +e
 python3 "$HARNESS_DIR/../workload/run_timeout.py" 60 "hang regression" -- \

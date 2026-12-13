@@ -459,7 +459,11 @@ if [[ -n "${VARLOCK_V2_GITHUB_TOKEN:-}" ]]; then
     && grep -q 'docker_inspect_guest=passed' "$RUN_DIR/boundary-exercise.log" \
     && grep -q 'outside_relay_tcp=rejected' "$RUN_DIR/boundary-exercise.log" \
     && grep -q 'unauthorized_control=rejected' "$RUN_DIR/boundary-exercise.log" \
+    && grep -q 'loopback_control_without_token_http=403' "$RUN_DIR/boundary-exercise.log" \
+    && grep -q 'guest-pass: unauthorized control request through the mediation channel was denied' "$RUN_DIR/boundary-exercise.log" \
     && grep -q 'relay_source=forwarder' "$RUN_DIR/boundary-exercise.log" \
+    && ! grep -q 'outside_channel=offline-test' "$RUN_DIR/boundary-exercise.log" \
+    && ! grep -q 'launcher_raw_github=offline-test' "$RUN_DIR/boundary-exercise.log" \
     && grep -q 'guest raw TCP to a known reachable GitHub address failed closed' "$RUN_DIR/boundary-exercise.log" \
     && grep -q 'guest raw TCP to the docker gateway relay failed closed' "$RUN_DIR/boundary-exercise.log" \
     && grep -q 'guest raw TCP to an unauthorized host-side service failed closed' "$RUN_DIR/boundary-exercise.log" \
