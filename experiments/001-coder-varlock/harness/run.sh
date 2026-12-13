@@ -12,6 +12,7 @@ EVIDENCE_DIR="${EVIDENCE_DIR:-$EXP_DIR/evidence}"
 CODER_BIN="${CODER_BIN:-coder}"
 CURL_BIN="${CURL_BIN:-curl}"
 LOOKUP_PY="${LOOKUP_PY:-$HARNESS_DIR/lookup.py}"
+SCAN_PY="${SCAN_PY:-$HARNESS_DIR/scan.py}"
 NAME_PREFIX="v1c"
 PROTECTED_TEMPLATE_NAME="gcp-development"
 PROTECTED_WORKSPACE_NAME="gcp-dev"
@@ -86,21 +87,53 @@ require_absent_name() {
   [[ "$LOOKUP_STATUS" == "absent" ]] || die "$kind preflight did not confirm absence: $name"
 }
 
-file_contains_secret() {
+scan_secret_file() {
   local path="$1"
-  [[ -n "${VARLOCK_V1_GITHUB_TOKEN:-}" ]] || return 1
-  [[ -f "$path" ]] || return 1
-  SCAN_SECRET="$VARLOCK_V1_GITHUB_TOKEN" python3 - "$path" <<'PY'
-import os
-import sys
+  local parsed rc=0
+  SCAN_STATUS="error"
+  if [[ -z "${VARLOCK_V1_GITHUB_TOKEN:-}" ]]; then
+    SCAN_STATUS="clean"
+    return 0
+  fi
+  if [[ ! -f "$path" ]]; then
+    SCAN_STATUS="error"
+    return 0
+  fi
+  parsed="$(SCAN_SECRET="$VARLOCK_V1_GITHUB_TOKEN" python3 "$SCAN_PY" "$path")" || rc=$?
+  case "$parsed" in
+    clean)
+      if [[ "$rc" -eq 0 ]]; then
+        SCAN_STATUS="clean"
+      else
+        SCAN_STATUS="error"
+      fi
+      ;;
+    match)
+      SCAN_STATUS="match"
+      ;;
+    *)
+      SCAN_STATUS="error"
+      ;;
+  esac
+}
 
-secret = os.environ.get("SCAN_SECRET", "").encode()
-if not secret:
-    raise SystemExit(1)
-with open(sys.argv[1], "rb") as handle:
-    data = handle.read()
-raise SystemExit(0 if secret in data else 1)
-PY
+require_clean_output() {
+  local path="$1"
+  local label="$2"
+  scan_secret_file "$path"
+  case "$SCAN_STATUS" in
+    clean)
+      return 0
+      ;;
+    match)
+      rm -f "$path" "$RUN_DIR"/*.raw
+      die "$label contained the disposable token; raw logs were removed"
+      ;;
+    *)
+      rm -f "$path" "$RUN_DIR"/*.raw
+      die "$label secret scan failed; raw logs were removed without display"
+      ;;
+  esac
 }
 
 scrub_sensitive_files() {
@@ -116,7 +149,8 @@ scrub_sensitive_files() {
       "$EVIDENCE_FILE"
     do
       [[ -n "$path" && -f "$path" ]] || continue
-      if file_contains_secret "$path"; then
+      scan_secret_file "$path"
+      if [[ "$SCAN_STATUS" != "clean" ]]; then
         rm -f "$path"
       fi
     done
@@ -125,10 +159,7 @@ scrub_sensitive_files() {
 
 publish_log() {
   local path="$1"
-  if file_contains_secret "$path"; then
-    rm -f "$path" "$RUN_DIR"/*.raw
-    die "captured output contained the disposable token; raw logs were removed"
-  fi
+  require_clean_output "$path" "captured output"
   cat "$path"
 }
 
@@ -223,6 +254,7 @@ require_cmd python3
 require_cmd rsync
 require_cmd tar
 [[ -f "$LOOKUP_PY" ]] || die "lookup helper missing: $LOOKUP_PY"
+[[ -f "$SCAN_PY" ]] || die "secret scanner missing: $SCAN_PY"
 
 who="$("$CODER_BIN" whoami 2>&1)" || die "coder whoami failed; authenticate first"
 printf '%s\n' "$who" | grep -qi 'authenticated' || die "coder does not appear authenticated"
@@ -370,10 +402,7 @@ REMOTE
 install_rc=$?
 set -e
 chmod 600 "$install_raw" || true
-if file_contains_secret "$install_raw"; then
-  rm -f "$install_raw" "$install_log"
-  die "captured install output contained the disposable token; raw logs were removed"
-fi
+require_clean_output "$install_raw" "captured install output"
 mv "$install_raw" "$install_log"
 cat "$install_log"
 [[ "$install_rc" -eq 0 ]] || die "workspace install exercise failed"
@@ -403,10 +432,7 @@ REMOTE
   proxy_rc=${PIPESTATUS[1]}
   set -e
   chmod 600 "$proxy_raw" || true
-  if file_contains_secret "$proxy_raw"; then
-    rm -f "$proxy_raw" "$RUN_DIR/proxy-exercise.log"
-    die "captured proxy output contained the disposable token; raw logs were removed"
-  fi
+  require_clean_output "$proxy_raw" "captured proxy output"
   mv "$proxy_raw" "$RUN_DIR/proxy-exercise.log"
   cat "$RUN_DIR/proxy-exercise.log"
 else
@@ -431,10 +457,7 @@ if [[ "$PROXY_RAN" -eq 1 ]]; then
     rm -f "$restart_raw"
     die "workspace restart exercise failed"
   fi
-  if file_contains_secret "$restart_raw"; then
-    rm -f "$restart_raw" "$restart_log"
-    die "captured restart output contained the disposable token; raw logs were removed"
-  fi
+  require_clean_output "$restart_raw" "captured restart output"
   mv "$restart_raw" "$restart_log"
   cat "$restart_log"
   grep -q '1.26.0' "$restart_log" || die "Varlock 1.26.0 missing after workspace restart"
@@ -476,10 +499,7 @@ EVIDENCE_FILE="$EVIDENCE_DIR/RUN-${RUN_ID}.md"
   fi
 } >"$EVIDENCE_FILE"
 chmod 600 "$EVIDENCE_FILE" || true
-if file_contains_secret "$EVIDENCE_FILE"; then
-  rm -f "$EVIDENCE_FILE"
-  die "evidence contained the disposable token; evidence file was removed"
-fi
+require_clean_output "$EVIDENCE_FILE" "evidence"
 
 say "wrote sanitized evidence to $EVIDENCE_FILE"
 if [[ -n "${VARLOCK_V1_GITHUB_TOKEN:-}" && "$PROXY_RAN" -ne 1 ]]; then

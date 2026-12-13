@@ -93,6 +93,21 @@ else
   fi
 fi
 
+setup_case
+chmod +x "$TESTS_DIR/fail_scan.py"
+if run_harness "$CASE_DIR/out/scan-fail.log" \
+  VARLOCK_V1_GITHUB_TOKEN="$SYNTH_TOKEN" FAKE_LEAK_TOKEN="$SYNTH_TOKEN" \
+  SCAN_PY="$TESTS_DIR/fail_scan.py" \
+  RUN_ID="scanfail1" TEMPLATE_NAME="v1c-scanfail1" WS_NAME="v1c-w-scanfail1"; then
+  fail_case "scanner failure was treated as a clean publication"
+else
+  if contains_token "$CASE_DIR/out/scan-fail.log" || contains_token "$CASE_DIR/evidence" || contains_token "$CASE_DIR/runs"; then
+    fail_case "scanner failure disclosed or retained the synthetic token"
+  else
+    pass "scanner failure rejects publication and removes raw logs"
+  fi
+fi
+
 # --- name collisions --------------------------------------------------------
 setup_case
 printf '%s\n' '{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","created_by_id":"616087bc-5f60-4f63-8407-322e5b1ba2e8"}' \
@@ -253,6 +268,60 @@ elif [[ ! -f "$FAKE_CODER_STATE/workspaces/v1c-w-clean" || ! -f "$FAKE_CODER_STA
   fail_case "cleanup retry deleted a replaced same-name resource"
 else
   pass "cleanup retry refuses a replaced same-name resource"
+fi
+
+setup_case
+write_manifest "$CASE_DIR/runs/cleanup-case"
+seed_owned
+mv "$FAKE_CODER_STATE/workspaces/v1c-w-clean" "$FAKE_CODER_STATE/workspaces/v1c-w-renamed"
+if RUN_DIR="$CASE_DIR/runs/cleanup-case" CODER_BIN="$CODER_BIN" FAKE_CODER_STATE="$FAKE_CODER_STATE" \
+  bash "$HARNESS_DIR/cleanup.sh" >"$CASE_DIR/out/renamed-workspace.log" 2>&1; then
+  fail_case "cleanup treated a renamed workspace ID as absent"
+elif [[ ! -f "$FAKE_CODER_STATE/workspaces/v1c-w-renamed" ]]; then
+  fail_case "cleanup deleted a renamed workspace"
+elif [[ ! -f "$CASE_DIR/runs/cleanup-case/owned-resources.env" ]]; then
+  fail_case "renamed workspace cleanup discarded the recovery manifest"
+else
+  pass "renamed workspace ID is not treated as absent"
+fi
+
+setup_case
+write_manifest "$CASE_DIR/runs/cleanup-case"
+seed_owned
+mv "$FAKE_CODER_STATE/templates/v1c-clean" "$FAKE_CODER_STATE/templates/v1c-renamed"
+if RUN_DIR="$CASE_DIR/runs/cleanup-case" CODER_BIN="$CODER_BIN" FAKE_CODER_STATE="$FAKE_CODER_STATE" \
+  bash "$HARNESS_DIR/cleanup.sh" >"$CASE_DIR/out/renamed-template.log" 2>&1; then
+  fail_case "cleanup treated a renamed template ID as absent"
+elif [[ ! -f "$FAKE_CODER_STATE/templates/v1c-renamed" ]]; then
+  fail_case "cleanup deleted a renamed template"
+else
+  pass "renamed template ID is not treated as absent"
+fi
+
+setup_case
+write_manifest "$CASE_DIR/runs/cleanup-case"
+seed_owned
+touch "$FAKE_CODER_STATE/wrong_schema_list"
+if RUN_DIR="$CASE_DIR/runs/cleanup-case" CODER_BIN="$CODER_BIN" FAKE_CODER_STATE="$FAKE_CODER_STATE" \
+  bash "$HARNESS_DIR/cleanup.sh" >"$CASE_DIR/out/wrong-schema-list.log" 2>&1; then
+  fail_case "cleanup treated a workspace row missing name as absence"
+elif [[ ! -f "$FAKE_CODER_STATE/workspaces/v1c-w-clean" ]]; then
+  fail_case "wrong-schema workspace list caused a delete"
+else
+  pass "workspace rows missing name or id fail cleanup"
+fi
+
+setup_case
+write_manifest "$CASE_DIR/runs/cleanup-case"
+seed_owned
+touch "$FAKE_CODER_STATE/wrong_schema_templates"
+if RUN_DIR="$CASE_DIR/runs/cleanup-case" CODER_BIN="$CODER_BIN" FAKE_CODER_STATE="$FAKE_CODER_STATE" \
+  bash "$HARNESS_DIR/cleanup.sh" >"$CASE_DIR/out/wrong-schema-templates.log" 2>&1; then
+  fail_case "cleanup treated a template row missing name as absence"
+elif [[ ! -f "$FAKE_CODER_STATE/templates/v1c-clean" ]]; then
+  fail_case "wrong-schema template list caused a delete"
+else
+  pass "template rows missing name or id fail cleanup"
 fi
 
 # --- interruption -----------------------------------------------------------

@@ -1,12 +1,13 @@
 # Shared Coder lookup helpers. Source this file; do not execute it.
 # LOOKUP_STATUS is found, absent, or error. Absence is reported only after a
-# successful list and parse.
+# successful list and parse. ID lookups search the recorded immutable ID.
 
 LOOKUP_PY="${LOOKUP_PY:-}"
 LOOKUP_STATUS=""
 LOOKUP_ID=""
 LOOKUP_OWNER_ID=""
 LOOKUP_TEMPLATE_ID=""
+LOOKUP_NAME=""
 LOOKUP_ERROR=""
 
 lookup_reset() {
@@ -14,16 +15,18 @@ lookup_reset() {
   LOOKUP_ID=""
   LOOKUP_OWNER_ID=""
   LOOKUP_TEMPLATE_ID=""
+  LOOKUP_NAME=""
   LOOKUP_ERROR=""
 }
 
 lookup_parse() {
   local kind="$1"
-  local name="$2"
-  local raw="$3"
+  local selector="$2"
+  local value="$3"
+  local raw="$4"
   local parsed rc=0
   lookup_reset
-  parsed="$(printf '%s' "$raw" | python3 "$LOOKUP_PY" "$kind" "$name")" || rc=$?
+  parsed="$(printf '%s' "$raw" | python3 "$LOOKUP_PY" "$kind" "$selector" "$value")" || rc=$?
   if [[ "$rc" -ne 0 ]]; then
     LOOKUP_STATUS="error"
     LOOKUP_ERROR="${kind}_json_untrusted"
@@ -38,9 +41,10 @@ lookup_parse() {
     LOOKUP_ID="$(printf '%s' "$parsed" | cut -f2)"
     LOOKUP_OWNER_ID="$(printf '%s' "$parsed" | cut -f3)"
     LOOKUP_TEMPLATE_ID="$(printf '%s' "$parsed" | cut -f4)"
-    if [[ -z "$LOOKUP_ID" ]]; then
+    LOOKUP_NAME="$(printf '%s' "$parsed" | cut -f5)"
+    if [[ -z "$LOOKUP_ID" || -z "$LOOKUP_NAME" ]]; then
       LOOKUP_STATUS="error"
-      LOOKUP_ERROR="${kind}_missing_id"
+      LOOKUP_ERROR="${kind}_missing_id_or_name"
     fi
     return 0
   fi
@@ -48,30 +52,52 @@ lookup_parse() {
   LOOKUP_ERROR="${kind}_unexpected_lookup_result"
 }
 
-lookup_workspace_by_name() {
-  local name="$1"
-  local raw rc=0
+lookup_workspace_list() {
+  local rc=0
+  LOOKUP_RAW=""
   lookup_reset
-  raw="$("$CODER_BIN" list --all --output json 2>/dev/null)" || rc=$?
+  LOOKUP_RAW="$("$CODER_BIN" list --all --output json 2>/dev/null)" || rc=$?
   if [[ "$rc" -ne 0 ]]; then
     LOOKUP_STATUS="error"
     LOOKUP_ERROR="workspace_list_failed:$rc"
     return 0
   fi
-  lookup_parse workspace "$name" "$raw"
 }
 
-lookup_template_by_name() {
-  local name="$1"
-  local raw rc=0
+lookup_template_list() {
+  local rc=0
+  LOOKUP_RAW=""
   lookup_reset
-  raw="$("$CODER_BIN" templates list --output json 2>/dev/null)" || rc=$?
+  LOOKUP_RAW="$("$CODER_BIN" templates list --output json 2>/dev/null)" || rc=$?
   if [[ "$rc" -ne 0 ]]; then
     LOOKUP_STATUS="error"
     LOOKUP_ERROR="template_list_failed:$rc"
     return 0
   fi
-  lookup_parse template "$name" "$raw"
+}
+
+lookup_workspace_by_name() {
+  lookup_workspace_list
+  [[ "$LOOKUP_STATUS" == "error" ]] && return 0
+  lookup_parse workspace --name "$1" "$LOOKUP_RAW"
+}
+
+lookup_workspace_by_id() {
+  lookup_workspace_list
+  [[ "$LOOKUP_STATUS" == "error" ]] && return 0
+  lookup_parse workspace --id "$1" "$LOOKUP_RAW"
+}
+
+lookup_template_by_name() {
+  lookup_template_list
+  [[ "$LOOKUP_STATUS" == "error" ]] && return 0
+  lookup_parse template --name "$1" "$LOOKUP_RAW"
+}
+
+lookup_template_by_id() {
+  lookup_template_list
+  [[ "$LOOKUP_STATUS" == "error" ]] && return 0
+  lookup_parse template --id "$1" "$LOOKUP_RAW"
 }
 
 coder_identity() {

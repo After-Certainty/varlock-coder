@@ -22,7 +22,7 @@ owned_get() {
   grep "^${key}=" "$OWNED_FILE" | tail -1 | cut -d= -f2- || true
 }
 
-require_lookup() {
+require_lookup_name() {
   local kind="$1"
   local name="$2"
   if [[ "$kind" == workspace ]]; then
@@ -32,6 +32,19 @@ require_lookup() {
   fi
   if [[ "$LOOKUP_STATUS" == "error" ]]; then
     die "$kind lookup failed for $name: $LOOKUP_ERROR"
+  fi
+}
+
+require_lookup_id() {
+  local kind="$1"
+  local resource_id="$2"
+  if [[ "$kind" == workspace ]]; then
+    lookup_workspace_by_id "$resource_id"
+  else
+    lookup_template_by_id "$resource_id"
+  fi
+  if [[ "$LOOKUP_STATUS" == "error" ]]; then
+    die "$kind ID lookup failed for $resource_id: $LOOKUP_ERROR"
   fi
 }
 
@@ -65,25 +78,29 @@ if [[ -n "$WS_NAME" ]]; then
   [[ "$WS_NAME" != "$PROTECTED_WORKSPACE_NAME" ]] || die "refusing to delete protected workspace gcp-dev"
   [[ "$WS_NAME" == v1c-* ]] || die "refusing to delete workspace outside v1c-* ownership: $WS_NAME"
   if [[ -z "$WS_ID" ]]; then
-    require_lookup workspace "$WS_NAME"
+    require_lookup_name workspace "$WS_NAME"
     if [[ "$LOOKUP_STATUS" == "found" ]]; then
       die "workspace $WS_NAME exists without a recorded ID from this run; refusing delete"
     fi
     say "workspace was not created by this run: $WS_NAME"
   else
-    require_lookup workspace "$WS_NAME"
+    require_lookup_id workspace "$WS_ID"
     if [[ "$LOOKUP_STATUS" == "absent" ]]; then
+      require_lookup_name workspace "$WS_NAME"
+      if [[ "$LOOKUP_STATUS" == "found" ]]; then
+        die "workspace name $WS_NAME is occupied by a different ID; refusing delete"
+      fi
       say "owned workspace already absent: $WS_NAME ($WS_ID)"
-    elif [[ "$LOOKUP_ID" != "$WS_ID" ]]; then
-      die "workspace ID mismatch for $WS_NAME: recorded=$WS_ID live=$LOOKUP_ID; refusing delete"
+    elif [[ "$LOOKUP_NAME" != "$WS_NAME" ]]; then
+      die "workspace $WS_ID was renamed from $WS_NAME to $LOOKUP_NAME; refusing delete"
     elif [[ -n "$OWNER_USER_ID" && -n "$LOOKUP_OWNER_ID" && "$LOOKUP_OWNER_ID" != "$OWNER_USER_ID" ]]; then
       die "workspace owner mismatch for $WS_NAME; refusing delete"
     else
       say "deleting workspace $WS_NAME id=$WS_ID"
       "$CODER_BIN" delete "$WS_NAME" --yes || die "workspace delete failed: $WS_NAME"
-      require_lookup workspace "$WS_NAME"
+      require_lookup_id workspace "$WS_ID"
       if [[ "$LOOKUP_STATUS" == "found" ]]; then
-        die "workspace still present after delete: $WS_NAME"
+        die "workspace still present after delete: $WS_ID"
       fi
       say "owned workspace gone: $WS_NAME"
     fi
@@ -94,36 +111,40 @@ if [[ -n "$TEMPLATE_NAME" ]]; then
   [[ "$TEMPLATE_NAME" != "$PROTECTED_TEMPLATE_NAME" ]] || die "refusing to delete protected template gcp-development"
   [[ "$TEMPLATE_NAME" == v1c-* ]] || die "refusing to delete template outside v1c-* ownership: $TEMPLATE_NAME"
   if [[ -z "$TEMPLATE_ID" ]]; then
-    require_lookup template "$TEMPLATE_NAME"
+    require_lookup_name template "$TEMPLATE_NAME"
     if [[ "$LOOKUP_STATUS" == "found" ]]; then
       die "template $TEMPLATE_NAME exists without a recorded ID from this run; refusing delete"
     fi
     say "template was not created by this run: $TEMPLATE_NAME"
   else
-    require_lookup template "$TEMPLATE_NAME"
+    require_lookup_id template "$TEMPLATE_ID"
     if [[ "$LOOKUP_STATUS" == "absent" ]]; then
+      require_lookup_name template "$TEMPLATE_NAME"
+      if [[ "$LOOKUP_STATUS" == "found" ]]; then
+        die "template name $TEMPLATE_NAME is occupied by a different ID; refusing delete"
+      fi
       say "owned template already absent: $TEMPLATE_NAME ($TEMPLATE_ID)"
-    elif [[ "$LOOKUP_ID" != "$TEMPLATE_ID" ]]; then
-      die "template ID mismatch for $TEMPLATE_NAME: recorded=$TEMPLATE_ID live=$LOOKUP_ID; refusing delete"
+    elif [[ "$LOOKUP_NAME" != "$TEMPLATE_NAME" ]]; then
+      die "template $TEMPLATE_ID was renamed from $TEMPLATE_NAME to $LOOKUP_NAME; refusing delete"
     elif [[ -n "$OWNER_USER_ID" && -n "$LOOKUP_OWNER_ID" && "$LOOKUP_OWNER_ID" != "$OWNER_USER_ID" ]]; then
       die "template creator mismatch for $TEMPLATE_NAME; refusing delete"
     else
       say "deleting template $TEMPLATE_NAME id=$TEMPLATE_ID"
       "$CODER_BIN" templates delete "$TEMPLATE_NAME" --yes || die "template delete failed: $TEMPLATE_NAME"
-      require_lookup template "$TEMPLATE_NAME"
+      require_lookup_id template "$TEMPLATE_ID"
       if [[ "$LOOKUP_STATUS" == "found" ]]; then
-        die "template still present after delete: $TEMPLATE_NAME"
+        die "template still present after delete: $TEMPLATE_ID"
       fi
       say "owned template gone: $TEMPLATE_NAME"
     fi
   fi
 fi
 
-require_lookup workspace "$PROTECTED_WORKSPACE_NAME"
+require_lookup_name workspace "$PROTECTED_WORKSPACE_NAME"
 if [[ "$LOOKUP_STATUS" != "found" ]]; then
   die "protected workspace gcp-dev is missing after cleanup"
 fi
-require_lookup template "$PROTECTED_TEMPLATE_NAME"
+require_lookup_name template "$PROTECTED_TEMPLATE_NAME"
 if [[ "$LOOKUP_STATUS" != "found" ]]; then
   die "protected template gcp-development is missing after cleanup"
 fi

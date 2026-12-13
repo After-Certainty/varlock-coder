@@ -39,6 +39,8 @@ assert "live harness captures proxy stderr" grep -q '2>&1' "$EXP/harness/run.sh"
 assert "live harness disables ambient curl config" grep -q -- '--disable' "$EXP/harness/run.sh"
 assert "live harness records resource IDs before cleanup" grep -q 'TEMPLATE_ID' "$EXP/harness/run.sh"
 assert "cleanup refuses delete without a recorded workspace ID" grep -q 'without a recorded ID from this run' "$EXP/harness/cleanup.sh"
+assert "cleanup searches recorded workspace IDs" grep -q 'lookup_workspace_by_id' "$EXP/harness/cleanup.sh"
+assert "secret scan distinguishes clean, match, and error" grep -q 'SCAN_STATUS' "$EXP/harness/run.sh"
 
 if env -u VARLOCK_CODER_V1_LIVE -u VARLOCK_V1_GITHUB_TOKEN \
   bash "$EXP/harness/run.sh" >/tmp/v1-harness-refuse.out 2>&1; then
@@ -52,7 +54,7 @@ bash -n "$EXP/harness/run.sh"
 bash -n "$EXP/harness/cleanup.sh"
 bash -n "$EXP/harness/lookup.sh"
 bash -n "$EXP/workload/github-user.sh"
-python3 -m py_compile "$EXP/harness/lookup.py" "$EXP/harness/tests/fake_coder.py" "$EXP/harness/tests/fake_curl.py"
+python3 -m py_compile "$EXP/harness/lookup.py" "$EXP/harness/scan.py" "$EXP/harness/tests/fake_coder.py" "$EXP/harness/tests/fake_curl.py" "$EXP/harness/tests/fail_scan.py"
 bash "$EXP/harness/tests/run_behavior.sh"
 bash -n "$TEMPLATE/scripts/install-varlock.sh"
 bash -n "$TEMPLATE/scripts/varlock-pin.sh"

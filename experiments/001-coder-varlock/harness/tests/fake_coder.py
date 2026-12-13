@@ -233,6 +233,9 @@ def main() -> int:
         if flag("malformed_list"):
             print("{")
             return 0
+        if flag("wrong_schema_list"):
+            print(json.dumps([{"id": "ffffffff-ffff-4fff-8fff-ffffffffffff"}]))
+            return 0
         if not json_mode:
             print("fake coder: list requires --output json", file=sys.stderr)
             return 1
@@ -251,6 +254,9 @@ def main() -> int:
                 return 1
             if flag("malformed_templates"):
                 print("{")
+                return 0
+            if flag("wrong_schema_templates"):
+                print(json.dumps([{"Template": {"id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"}}]))
                 return 0
             if not json_mode:
                 print("fake coder: templates list requires --output json", file=sys.stderr)
