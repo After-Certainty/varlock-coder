@@ -9,7 +9,7 @@ install_varlock() {
   export DEBIAN_FRONTEND=noninteractive
   apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 update
   apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 install -y --no-install-recommends \
-    ca-certificates curl tar gzip python3
+    ca-certificates curl tar gzip python3 zstd
 
   local stage
   stage="$(mktemp -d /tmp/varlock-install.XXXXXX)"
