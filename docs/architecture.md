@@ -142,7 +142,7 @@ trusted mediation side
 
 The V2 mechanism is Varlock `1.26.0` `proxy run --sandbox=docker`, with a launcher-owned host relay from the docker gateway to the loopback proxy. Focused live run `20261213212247-2d4605` demonstrated confined-guest GitHub mediation on that path, including fail-closed launcher setup and HTTP 403 denial of an unauthorized control request. Historical run `20261213052411-2fa6e7` is preserved. Its loopback control result of HTTP 400 came from an origin-form request and is not treated as missing-token denial. Earlier docker attempts that could not complete authorized mediation, and the hung review-fix re-run, are preserved as failed evidence. A UID/iptables guest also passed the probe set in one unaccepted run; the recorded isolation result remains the docker guest.
 
-Experiment 003 reused that guest boundary for ordinary CLI fulfillment. Live run `20261213224922-42db9a` ran pinned GitHub CLI `2.107.0` inside the confined guest. The CLI completed authorized `gh api user` through Varlock and did not receive the underlying credential. The same run kept the V2 negative cases intact.
+Experiment 003 reused that guest boundary for ordinary CLI fulfillment. Focused live run `20261213234508-bb4a73` ran pinned GitHub CLI `2.107.0` inside the confined guest. The CLI completed authorized `gh api user` through Varlock. The trusted launcher scanned the captured CLI streams and found no underlying credential. Unauthorized `gh` `POST /user` was denied with Varlock's proxy prefix. The same run kept the V2 negative cases intact. Historical run `20261213224922-42db9a` is preserved.
 
 Candidate mechanisms described by upstream Varlock docs, none of them chosen here:
 

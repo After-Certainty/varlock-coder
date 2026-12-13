@@ -94,3 +94,5 @@ This investigation does not claim that `gh` is proxy-compatible in this Coder en
 ## Live follow-up
 
 Live run `20261213224922-42db9a` later exercised the pinned guest `gh` path. The pre-integration hypotheses above are unchanged. The observed result is recorded in [README.md](README.md) and [evidence/RUN-20261213224922-42db9a.md](evidence/RUN-20261213224922-42db9a.md). At that execution, GitHub CLI `v2.107.0` and Varlock CLI `varlock@1.26.0` remained current.
+
+Focused live run `20261213234508-bb4a73` later repeated that guest path with a trusted-side scan of the captured CLI streams and a Varlock-specific denial check. That result is recorded in [evidence/RUN-20261213234508-bb4a73.md](evidence/RUN-20261213234508-bb4a73.md). At that execution, GitHub CLI `v2.107.0` and Varlock CLI `varlock@1.26.0` remained current.

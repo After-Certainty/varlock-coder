@@ -228,6 +228,13 @@ def handle_ssh(args: list[str]) -> int:
                 print("github-cli-user: login=synthetic id=1")
                 print("guest-pass: authorized GitHub CLI user lookup succeeded through Varlock")
                 print("guest-pass: unauthorized GitHub CLI POST /user was rejected by proxy policy")
+                if mode != "generic-cli-denial":
+                    print("guest-cli-denial: blocked-by-varlock-proxy")
+                    print("cli_denial_reason=blocked-by-varlock-proxy")
+                else:
+                    print("guest-diag: unauthorized_cli_http=403")
+                if mode != "missing-cli-scan":
+                    print("cli_output_scan=clean")
                 print("guest-cli: PASSED")
             print("guest-boundary: PASSED")
             print("Proxy session fake1 summary: req=5 matched=2 blocked=3")

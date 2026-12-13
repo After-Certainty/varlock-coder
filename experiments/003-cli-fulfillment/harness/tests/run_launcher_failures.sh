@@ -31,6 +31,7 @@ setup_case() {
   cp "$EXP_DIR/workload/run_timeout.py" "$ROOT/workload/run_timeout.py"
   cp "$EXP_DIR/workload/guest.Dockerfile" "$ROOT/workload/guest.Dockerfile"
   cp "$EXP_DIR/workload/gh-pin.sh" "$ROOT/workload/gh-pin.sh"
+  cp "$EXP_DIR/workload/cli_captures.py" "$ROOT/workload/cli_captures.py"
   chmod +x "$ROOT/workload/"*.sh
   export V3_STUB_STATE="$CASE_DIR/state"
   export V3_INJECT_FAILURE=""

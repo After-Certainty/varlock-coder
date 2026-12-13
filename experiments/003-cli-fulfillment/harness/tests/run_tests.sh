@@ -84,9 +84,20 @@ assert "guest image installs a checksum-verified GitHub CLI" grep -q 'sha256sum 
 assert "guest probe runs GitHub CLI inside the guest" grep -q 'gh api user' "$EXP/workload/guest-boundary.sh"
 assert "guest probe unsets GH_TOKEN before the CLI path" grep -q 'unset GH_TOKEN' "$EXP/workload/guest-boundary.sh"
 assert "guest probe disables GitHub CLI debug logging" grep -q 'unset GH_TOKEN GH_DEBUG DEBUG' "$EXP/workload/guest-boundary.sh"
+assert "guest probe keeps CLI captures for the trusted-side scan" grep -q 'cli-captures' "$EXP/workload/guest-boundary.sh"
+assert "guest probe requires Varlock's CLI denial prefix" grep -q 'Blocked by the varlock credential proxy' "$EXP/workload/guest-boundary.sh"
+assert "guest probe does not treat generic HTTP 403 as the CLI proxy denial" bash -c "! grep -q 'HTTP 403|403 Forbidden|Blocked by the varlock credential proxy' '$EXP/workload/guest-boundary.sh'"
+assert "trusted launcher scans guest CLI captures" grep -q 'scan_guest_cli_captures' "$EXP/workload/run-boundary.sh"
+assert "CLI capture scanner is present" test -f "$EXP/workload/cli_captures.py"
 assert "live harness requires a passing guest CLI result" grep -q 'guest-cli: PASSED' "$EXP/harness/run.sh"
-assert "experiment record names the accepted live run" grep -q '20261213224922-42db9a' "$EXP/README.md"
-assert "sanitized live evidence is present" test -f "$EXP/evidence/RUN-20261213224922-42db9a.md"
+assert "live harness requires a trusted-side CLI output scan" grep -q 'cli_output_scan=clean' "$EXP/harness/run.sh"
+assert "live harness requires a sanitized Varlock CLI denial reason" grep -q 'cli_denial_reason=blocked-by-varlock-proxy' "$EXP/harness/run.sh"
+assert "experiment record preserves the first live run" grep -q '20261213224922-42db9a' "$EXP/README.md"
+assert "experiment record names the focused live run" grep -q '20261213234508-bb4a73' "$EXP/README.md"
+assert "sanitized first live evidence is present" test -f "$EXP/evidence/RUN-20261213224922-42db9a.md"
+assert "sanitized focused live evidence is present" test -f "$EXP/evidence/RUN-20261213234508-bb4a73.md"
+assert "focused live evidence records the trusted-side CLI scan" grep -q 'cli_output_scan=clean' "$EXP/evidence/RUN-20261213234508-bb4a73.md"
+assert "focused live evidence records the Varlock CLI denial reason" grep -q 'cli_denial_reason=blocked-by-varlock-proxy' "$EXP/evidence/RUN-20261213234508-bb4a73.md"
 assert "V2 template remains present for Experiment 002" test -f "$ROOT/templates/v2-agent-trust-boundary/main.tf"
 
 if env -u VARLOCK_CODER_V3_LIVE -u VARLOCK_V3_GITHUB_TOKEN \
@@ -104,7 +115,8 @@ bash -n "$EXP/workload/inventory.sh"
 bash -n "$EXP/workload/guest-boundary.sh"
 bash -n "$EXP/workload/run-boundary.sh"
 bash -n "$EXP/harness/tests/run_launcher_failures.sh"
-python3 -m py_compile "$EXP/harness/lookup.py" "$EXP/harness/scan.py" "$EXP/workload/run_timeout.py" "$EXP/harness/tests/fake_coder.py" "$EXP/harness/tests/fake_curl.py" "$EXP/harness/tests/fail_scan.py"
+python3 -m py_compile "$EXP/harness/lookup.py" "$EXP/harness/scan.py" "$EXP/workload/run_timeout.py" "$EXP/workload/cli_captures.py" "$EXP/harness/tests/fake_coder.py" "$EXP/harness/tests/fake_curl.py" "$EXP/harness/tests/fail_scan.py"
+bash "$EXP/harness/tests/run_cli_captures.sh"
 if python3 "$EXP/workload/run_timeout.py" 1 "timeout self-check" -- sleep 5 >/tmp/v3-timeout-self.out 2>&1; then
   printf 'FAIL: timeout helper allowed a command to outlive its deadline\n' >&2
   fail=1

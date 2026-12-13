@@ -333,11 +333,74 @@ prepare_guest_workdir() {
   local dest="$1"
   install -d -m 0755 "$dest" || return 1
   install -m 0755 "$ROOT/workload/guest-boundary.sh" "$dest/guest-boundary.sh" || return 1
+  # The guest writes CLI captures here. The trusted launcher scans and
+  # deletes them after the guest exits. Mode 0777 lets the container user
+  # create files; the launcher still reads them without receiving contents
+  # into the published log.
+  install -d -m 0777 "$dest/cli-captures" || return 1
   # Keep schema and launcher state out of the docker cwd mount.
   if [[ -e "$dest/.env.schema" || -e "$dest/.env" ]]; then
     echo "isolation-limitation: guest workdir unexpectedly contains schema or env files"
     return 1
   fi
+}
+
+scan_guest_cli_captures() {
+  local guest_dir="$1"
+  local helper="$ROOT/workload/cli_captures.py"
+  local scan_out scan_rc=1
+  if [[ ! -f "$helper" ]]; then
+    echo "isolation-limitation: trusted-side CLI capture scanner is missing"
+    return 1
+  fi
+  if [[ -z "${GITHUB_TOKEN:-}" ]]; then
+    rm -f "$guest_dir/cli-captures/"* 2>/dev/null || true
+    echo "isolation-limitation: trusted-side CLI output scan has no credential to compare"
+    return 1
+  fi
+  scan_out="$(mktemp /tmp/v3-cli-scan.XXXXXX)" || {
+    rm -f "$guest_dir/cli-captures/"* 2>/dev/null || true
+    echo "isolation-limitation: trusted-side CLI output scan could not start"
+    return 1
+  }
+  chmod 600 "$scan_out" || true
+  set +e
+  SCAN_SECRET="$GITHUB_TOKEN" python3 "$helper" "$guest_dir/cli-captures" >"$scan_out" 2>/dev/null
+  scan_rc=$?
+  set -e
+  # The helper prints only status words. Refuse publication if the
+  # disposable token appears in that status output. Compare privately so
+  # the token is not placed in argv.
+  if ! SCAN_SECRET="$GITHUB_TOKEN" python3 - "$scan_out" <<'PY'
+import os, sys
+secret = os.environ.get("SCAN_SECRET", "").encode()
+if not secret:
+    raise SystemExit(1)
+with open(sys.argv[1], "rb") as handle:
+    data = handle.read()
+raise SystemExit(1 if secret in data else 0)
+PY
+  then
+    rm -f "$scan_out" "$guest_dir/cli-captures/"* 2>/dev/null || true
+    echo "isolation-limitation: trusted-side CLI output scan leaked the credential"
+    return 1
+  fi
+  if [[ "$scan_rc" -eq 0 ]] \
+    && grep -qx 'cli_output_scan=clean' "$scan_out" \
+    && grep -qx 'cli_denial_reason=blocked-by-varlock-proxy' "$scan_out"; then
+    cat "$scan_out"
+    rm -f "$scan_out"
+    return 0
+  fi
+  if grep -q 'cli_capture_scan=match' "$scan_out"; then
+    echo "isolation-limitation: guest CLI output contained the disposable token"
+  elif grep -q 'cli_denial_reason=not-proxy' "$scan_out"; then
+    echo "isolation-limitation: guest CLI denial was not a Varlock proxy block"
+  else
+    echo "isolation-limitation: trusted-side CLI output scan failed closed"
+  fi
+  rm -f "$scan_out" "$guest_dir/cli-captures/"* 2>/dev/null || true
+  return 1
 }
 
 write_probe_targets() {
@@ -754,6 +817,11 @@ PY
   stop_host_service
   wait "$host_service_pid" >/dev/null 2>&1 || true
   stop_relay
+  # Scan the actual CLI streams on the trusted side before any later
+  # publication. The guest never receives the real token for this check.
+  if ! scan_guest_cli_captures "$guest_dir"; then
+    guest_rc=1
+  fi
   if [[ "$watcher_rc" -ne 0 ]]; then
     echo "isolation-limitation: trusted-side runtime or outside-channel checks failed"
     return 1

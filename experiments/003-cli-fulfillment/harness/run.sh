@@ -471,6 +471,9 @@ if [[ -n "${VARLOCK_V3_GITHUB_TOKEN:-}" ]]; then
     && grep -q 'github-cli-user:' "$RUN_DIR/boundary-exercise.log" \
     && grep -q 'guest-pass: authorized GitHub CLI user lookup succeeded through Varlock' "$RUN_DIR/boundary-exercise.log" \
     && grep -q 'guest-pass: unauthorized GitHub CLI POST /user was rejected by proxy policy' "$RUN_DIR/boundary-exercise.log" \
+    && grep -q 'guest-cli-denial: blocked-by-varlock-proxy' "$RUN_DIR/boundary-exercise.log" \
+    && grep -q 'cli_output_scan=clean' "$RUN_DIR/boundary-exercise.log" \
+    && grep -q 'cli_denial_reason=blocked-by-varlock-proxy' "$RUN_DIR/boundary-exercise.log" \
     && grep -q 'guest-cli: PASSED' "$RUN_DIR/boundary-exercise.log" \
     && grep -q 'guest-boundary: PASSED' "$RUN_DIR/boundary-exercise.log" \
     && grep -Eq 'Proxy session .* summary: req=[1-9][0-9]* matched=[1-9][0-9]* blocked=[1-9][0-9]*' "$RUN_DIR/boundary-exercise.log" \

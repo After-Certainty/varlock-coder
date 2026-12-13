@@ -399,6 +399,24 @@ else
 fi
 
 setup_case
+if run_harness "$CASE_DIR/out/missing-cli-scan.log" \
+  VARLOCK_V3_GITHUB_TOKEN="$SYNTH_TOKEN" FAKE_BOUNDARY_MODE=missing-cli-scan \
+  RUN_ID="cliscan1" TEMPLATE_NAME="v3c-cliscan1" WS_NAME="v3c-w-cliscan1"; then
+  fail_case "boundary evidence without a trusted-side CLI output scan was accepted"
+else
+  pass "acceptance requires a trusted-side CLI output scan"
+fi
+
+setup_case
+if run_harness "$CASE_DIR/out/generic-cli-denial.log" \
+  VARLOCK_V3_GITHUB_TOKEN="$SYNTH_TOKEN" FAKE_BOUNDARY_MODE=generic-cli-denial \
+  RUN_ID="clideny1" TEMPLATE_NAME="v3c-clideny1" WS_NAME="v3c-w-clideny1"; then
+  fail_case "generic HTTP 403 CLI denial evidence was accepted as a proxy block"
+else
+  pass "generic HTTP 403 CLI denial is not accepted as a proxy block"
+fi
+
+setup_case
 hang_start="$(date +%s)"
 set +e
 python3 "$HARNESS_DIR/../workload/run_timeout.py" 60 "hang regression" -- \

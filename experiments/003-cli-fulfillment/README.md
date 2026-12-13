@@ -104,7 +104,7 @@ export VARLOCK_V3_GITHUB_TOKEN=...   # disposable token; do not commit or print 
 bash experiments/003-cli-fulfillment/harness/run.sh
 ```
 
-The harness refuses to start without `VARLOCK_CODER_V3_LIVE=1`, refuses to run from `gcp-dev`, refuses colliding `v3c-*` names, records the authenticated owner and created resource IDs, and deletes only those IDs. Absence is checked by recorded ID, not by name alone. Lookup, parse, or secret-scan failures fail closed and retain the recovery manifest. Captured workspace output is scanned privately before display. CLI acceptance requires a disposable `VARLOCK_V3_GITHUB_TOKEN`.
+The harness refuses to start without `VARLOCK_CODER_V3_LIVE=1`, refuses to run from `gcp-dev`, refuses colliding `v3c-*` names, records the authenticated owner and created resource IDs, and deletes only those IDs. Absence is checked by recorded ID, not by name alone. Lookup, parse, or secret-scan failures fail closed and retain the recovery manifest. Captured workspace output is scanned privately before display. After the guest exits, the trusted launcher scans the captured `gh` stdout and stderr with the disposable token, deletes those captures, and fails closed on a match, a missing capture, or a scan error. The guest never receives the real token for that scan. CLI acceptance requires a disposable `VARLOCK_V3_GITHUB_TOKEN`, a clean trusted-side CLI output scan, and Varlock's denial prefix for unauthorized `gh` `POST /user`. Generic HTTP 403 text is not proxy-denial evidence.
 
 Do not use the ordinary `gh` keyring token as the experiment credential. Do not use `@proxy=passthrough`. Do not run `gh` as the unrestricted workspace user and treat that as V3 success. Do not weaken the negative cases to obtain a passing result.
 
@@ -119,8 +119,8 @@ Positive, live:
 Negative, live, from the guest's granted privileges:
 
 - Existing V2 credential-access, bypass, destination, unauthorized-operation, and control-plane denials still hold
-- Unauthorized `gh` operation is rejected by proxy policy
-- `gh` output does not contain the underlying credential
+- Unauthorized `gh` operation is rejected with Varlock's denial prefix, not merely a generic HTTP 403
+- Trusted-side scan of the captured `gh` stdout and stderr finds no underlying credential
 
 Negative / refusal, credential-free:
 
@@ -130,6 +130,8 @@ Negative / refusal, credential-free:
 - Cleanup fails closed on unavailable API responses, malformed JSON, invalid list rows, renamed IDs, ID mismatch, and resources that remain after delete
 - Captured output that contains the disposable token is not displayed or retained
 - A failed secret scan does not publish captured output
+- A synthetic token placed only in otherwise discarded CLI stderr fails the trusted-side capture scan, removes the captures, and is not printed
+- Generic HTTP 403 CLI output is not accepted as a Varlock proxy block
 - Schema keeps strict egress, a narrow GitHub allow rule, and no passthrough
 
 ## Sanitized evidence
@@ -153,11 +155,22 @@ Recorded positive results from that run:
 Recorded negative results from the same guest:
 
 - V2 cases still held: no sudo, Docker socket, or Docker daemon; no known credential files or operator schema; no process-environment credential; raw GitHub, metadata, relay, and host-service TCP failed closed; unauthorized `example.com` and `POST /user` were proxy-policy denials; unauthorized control through the mediation channel returned HTTP 403.
-- Unauthorized `gh api --method POST user` was rejected by proxy policy.
-- Sanitized CLI output recorded login and id. It did not contain the underlying credential.
+- Unauthorized `gh api --method POST user` was recorded as a proxy-policy rejection. That run accepted generic HTTP 403 text and discarded the raw `gh` streams, so it is preserved as the first live CLI run rather than the tightened scan and denial gate.
+- Sanitized projected CLI output recorded login and id. The outer harness scan covered those projected markers and the launcher log. It did not scan the discarded raw `gh` streams.
 - Launcher loopback control without a session token returned HTTP 403. Public-interface relay TCP was rejected.
 
 The launcher exited 0, and the harness accepted the run. Experiment-owned workspace `v3c-w-20261213224922-42db9a` and template `v3c-20261213224922-42db9a` were destroyed. Protected `gcp-dev` and `gcp-development` remained. Isolated `v1c-varlock` and `v1c-work` remained.
+
+Focused live run `20261213234508-bb4a73` repeated the confined-guest CLI exercise after the review fixes. At that execution, GitHub CLI `v2.107.0` and Varlock CLI `varlock@1.26.0` remained current. The workspace reported Varlock `1.26.0`. The guest reported `gh version 2.107.0 (2026-12-10)`.
+
+Recorded results from that focused run:
+
+- Guest `gh api user` again completed authorized GitHub user lookup through Varlock. Sanitized result: login `ksteffe`, id `43043`.
+- Unauthorized `gh api --method POST user` included `Blocked by the varlock credential proxy`. The guest recorded `guest-cli-denial: blocked-by-varlock-proxy`.
+- The trusted launcher scanned the four captured `gh` streams with the disposable token and recorded `cli_output_scan=clean` and `cli_denial_reason=blocked-by-varlock-proxy`. Capture contents were not published.
+- The V2 negative cases still held, including HTTP 403 control-plane denial. Proxy summary remained `req=5 matched=4 blocked=3`.
+- The launcher exited 0, and the harness accepted the run only with the clean scan and the sanitized Varlock denial reason.
+- Experiment-owned workspace `v3c-w-20261213234508-bb4a73` and template `v3c-20261213234508-bb4a73` were destroyed. Protected `gcp-dev` and `gcp-development` remained. Isolated `v1c-varlock` and `v1c-work` remained.
 
 Required guest CLI configuration for this result:
 
@@ -187,7 +200,7 @@ The existing V2 proxy policy was reused: strict egress, `api.github.com` `GET /u
 
 ## Architectural findings
 
-Pinned GitHub CLI `2.107.0` can exercise authorized GitHub `GET /user` through Varlock from inside the demonstrated confined guest, without receiving the underlying credential and without application-specific Varlock changes. The same live run kept the V2 negative cases intact. Linux guest `gh` honored the injected proxy and CA environment for that path. The unrestricted workspace user remains the trusted launcher.
+Pinned GitHub CLI `2.107.0` can exercise authorized GitHub `GET /user` through Varlock from inside the demonstrated confined guest, without receiving the underlying credential and without application-specific Varlock changes. Focused live run `20261213234508-bb4a73` scanned the captured CLI streams on the trusted side and required Varlock's denial prefix for unauthorized `gh` `POST /user`. The same guest kept the V2 negative cases intact. Linux guest `gh` honored the injected proxy and CA environment for that path. The unrestricted workspace user remains the trusted launcher.
 
 ## Recommended next steps
 

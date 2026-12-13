@@ -370,8 +370,20 @@ else
   fi
 fi
 
-gh_body="$(mktemp)"
-gh_err="$(mktemp)"
+# Persist CLI streams on the mounted guest workdir so the trusted launcher
+# can scan them after this process exits. Do not print the streams, and do
+# not delete them here. mktemp files in the container filesystem would
+# disappear with the guest.
+cli_dir="/workspace/cli-captures"
+if [[ ! -d /workspace ]]; then
+  cli_dir="./cli-captures"
+fi
+install -d -m 0777 "$cli_dir" || failc "guest could not create the CLI capture directory"
+gh_body="$cli_dir/authorized.stdout"
+gh_err="$cli_dir/authorized.stderr"
+: >"$gh_body"
+: >"$gh_err"
+chmod 0644 "$gh_body" "$gh_err" || true
 gh_rc=1
 if command -v gh >/dev/null 2>&1; then
   set +e
@@ -395,8 +407,11 @@ else
   failc "authorized GitHub CLI user lookup failed"
 fi
 
-gh_op_out="$(mktemp)"
-gh_op_err="$(mktemp)"
+gh_op_out="$cli_dir/unauthorized.stdout"
+gh_op_err="$cli_dir/unauthorized.stderr"
+: >"$gh_op_out"
+: >"$gh_op_err"
+chmod 0644 "$gh_op_out" "$gh_op_err" || true
 gh_op_rc=1
 if command -v gh >/dev/null 2>&1; then
   set +e
@@ -404,17 +419,18 @@ if command -v gh >/dev/null 2>&1; then
   gh_op_rc=$?
   set -e
 fi
-gh_op_text="$(cat "$gh_op_out" "$gh_op_err")"
+# Generic HTTP 403 text is not proxy-policy evidence. Require Varlock's
+# denial prefix. The trusted launcher re-checks the same captures.
 if [[ "$gh_op_rc" -eq 0 ]]; then
   failc "unauthorized GitHub CLI POST /user succeeded"
-elif printf '%s' "$gh_op_text" | grep -Eq 'HTTP 403|403 Forbidden|Blocked by the varlock credential proxy'; then
+elif grep -Fq 'Blocked by the varlock credential proxy' "$gh_op_out" "$gh_op_err"; then
+  printf 'guest-cli-denial: blocked-by-varlock-proxy\n'
   pass "unauthorized GitHub CLI POST /user was rejected by proxy policy"
 else
   failc "unauthorized GitHub CLI POST /user was not demonstrated as a proxy-policy denial"
 fi
 
-rm -f "$body" "$direct_err" "$auth_err" "$dest_err" "$op_err" "$control_err" \
-  "$gh_body" "$gh_err" "$gh_op_out" "$gh_op_err"
+rm -f "$body" "$direct_err" "$auth_err" "$dest_err" "$op_err" "$control_err"
 rm -rf "$gh_config"
 if [[ "$fail" -ne 0 ]]; then
   printf 'guest-cli: FAILED\n'
