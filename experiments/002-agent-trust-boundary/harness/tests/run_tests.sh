@@ -78,7 +78,8 @@ assert "cleanup searches recorded workspace IDs" grep -q 'lookup_workspace_by_id
 assert "secret scan distinguishes clean, match, and error" grep -q 'SCAN_STATUS' "$EXP/harness/run.sh"
 assert "experiment record documents the confined-guest boundary" grep -q 'confined guest' "$EXP/README.md"
 assert "experiment record preserves failed live runs" grep -q '20261213025028-c6e800' "$EXP/README.md"
-assert "experiment record names the accepted live run" grep -q '20261213052411-2fa6e7' "$EXP/README.md"
+assert "experiment record names the accepted live run" grep -q '20261213212247-2d4605' "$EXP/README.md"
+assert "experiment record preserves the earlier reviewed live run" grep -q '20261213052411-2fa6e7' "$EXP/README.md"
 assert "experiment record preserves the hung review-fix run" grep -q '20261213035801-2e21ff' "$EXP/README.md"
 
 if env -u VARLOCK_CODER_V2_LIVE -u VARLOCK_V2_GITHUB_TOKEN \

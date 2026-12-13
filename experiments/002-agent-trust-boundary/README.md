@@ -170,18 +170,35 @@ Preserved corrected live run `20261213052411-2fa6e7`:
 
 The `20261213052411-2fa6e7` run used a host `socat` relay bound to the docker gateway `172.17.0.1`, forwarding to the loopback Varlock proxy. That relay was required because Varlock `1.26.0` binds the host proxy to `127.0.0.1`, while the docker forwarder dials `host.docker.internal`. The live harness bounds Coder create, SSH, and boundary waits. The remote launcher bounds Docker, guest, and watcher waits.
 
-Review of that run found two remaining gate gaps. Security setup could continue after a failed command because Bash suppresses errexit inside functions invoked from `if` conditions, and `must` failures were not consistently propagated. The recorded loopback control check used an origin-form request and received HTTP 400, which is a request-format failure rather than the documented missing-token denial. The launcher now terminates on security-setup failure, verifies relay policy before success markers, and requires HTTP 403 from a proxy-format control request, including a guest check through the mediation channel without a session token. The raw GitHub probe records the address that actually connected. Credential-free regressions inject firewall, listener, inspect, and policy failures and reject a success marker after those failures. Those automated checks are not live acceptance. The focused live re-run of the corrected boundary has not been recorded yet.
+Review of that run found two remaining gate gaps. Security setup could continue after a failed command because Bash suppresses errexit inside functions invoked from `if` conditions, and `must` failures were not consistently propagated. The recorded loopback control check used an origin-form request and received HTTP 400, which is a request-format failure rather than the documented missing-token denial. The launcher now terminates on security-setup failure, verifies relay policy before success markers, and requires HTTP 403 from a proxy-format control request, including a guest check through the mediation channel without a session token. The raw GitHub probe records the address that actually connected. Credential-free regressions inject firewall, listener, inspect, and policy failures and reject a success marker after those failures. Those automated checks are not live acceptance.
+
+Focused live run `20261213212247-2d4605` demonstrated the corrected boundary:
+
+- Confined docker guest performed authorized GitHub `GET /user` through Varlock. Sanitized result: HTTP 200, login `ksteffe`, id `43043`.
+- Guest `GITHUB_TOKEN` was a Varlock placeholder.
+- Guest sudo, Docker socket, and Docker daemon access were unavailable.
+- Guest could not read known credential files or operator schema files.
+- Process inspection found no non-placeholder `GITHUB_TOKEN`.
+- Launcher recorded GitHub address `140.82.114.5` as the address that connected. Guest raw TCP to that address, GCE metadata, the docker gateway relay, and an unauthorized host-side service failed closed.
+- Unauthorized destination `example.com` was rejected by proxy policy.
+- Unauthorized GitHub `POST /user` returned HTTP 403.
+- Guest unauthorized control request through `varlock-proxy:8888` returned HTTP 403.
+- Trusted-side inspect found an unprivileged guest on an internal docker network, with mounts limited to `/workspace` and `/etc/varlock/proxy-certs`.
+- Relay listener was verified on `172.17.0.1:18765`. After inspection, ingress was tightened to forwarder egress address `172.19.0.2`, with loopback allowed for the relay hop to the host proxy.
+- Public-interface relay TCP was rejected. Launcher loopback control request without a session token returned HTTP 403.
+- Proxy summary: `req=3 matched=2 blocked=2`.
+- The launcher exited 0, and the harness accepted the run.
+- Experiment-owned workspace and template were destroyed. Protected `gcp-dev` and `gcp-development` remained.
 
 ## Limitations
 
 - Same-host, same-user proxy operation remains insufficient isolation. The demonstrated boundary is the confined docker guest, not the workspace login user.
 - The workspace login user is trusted launcher authority, including passwordless sudo, Docker, and the host relay.
 - Varlock `1.26.0` docker sandbox on native Linux needed a launcher-owned gateway relay to the loopback proxy.
-- The earlier accepted run `20261213032138-b6ad60` did not apply its public INPUT drop rule because iptables-nft rejected multiple `-i` flags. The corrected live run used a dedicated relay chain and recorded the tightened rules.
+- The earlier accepted run `20261213032138-b6ad60` did not apply its public INPUT drop rule because iptables-nft rejected multiple `-i` flags. The later live runs used a dedicated relay chain and recorded the tightened rules.
 - A public-interface control request returned HTTP 000 rather than an HTTP denial. The public relay TCP connect itself was rejected.
 - Run `20261213052411-2fa6e7` recorded loopback control HTTP 400 from an origin-form request. That result is preserved and is not treated as missing-token denial.
-- The launcher still prints `Terminated` when it stops the background relay. That message did not change the launcher exit status on the recorded run.
-- The focused live re-run of the corrected fail-closed and control-plane checks is still required.
+- The launcher still prints `Terminated` when it stops the background relay. That message did not change the launcher exit status on the recorded runs.
 - Only proxy-aware clients are covered. A client that ignores proxy or CA settings cannot use the mediation path; direct egress from this guest failed closed.
 - Response scrubbing remains defense in depth.
 - Wire injection requires a verified public-TLS upstream.
@@ -197,4 +214,4 @@ V1 same-user proxy compatibility is still not isolation. Later CLI and agent mil
 
 ## Recommended next steps
 
-Keep V2 in progress until the focused live re-run demonstrates the corrected fail-closed gate and control-plane denial. Start V3 only after that reviewed pull request is merged, and only from the latest `main`. Do not treat the unrestricted workspace user as the agent.
+Start V3 only after this reviewed pull request is merged, and only from the latest `main`. Later CLI processes must run inside the confined guest to inherit this boundary. The unrestricted workspace user remains the trusted launcher.
