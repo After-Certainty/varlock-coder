@@ -2,7 +2,7 @@
 
 Independent, open-source experiment investigating whether [Varlock](https://varlock.dev/) credential mediation can fulfill the needs of AI agents that run inside [Coder](https://github.com/coder/coder)-provisioned development environments.
 
-This repository is a foundation and roadmap. It does not yet demonstrate Coder compatibility, agent credential isolation, ordinary CLI fulfillment, or Runtime Conditions interoperability.
+This repository records V1 Varlock proxy compatibility in a Coder workspace. It does not yet demonstrate agent credential isolation, ordinary CLI fulfillment, or Runtime Conditions interoperability.
 
 ## Motivation
 
@@ -14,9 +14,9 @@ The longer-term objective is reproducible implementation evidence that can infor
 
 ## Status
 
-**Experimental. V0 is merged. V1 scaffolding is in progress; live Coder/Varlock evidence is not recorded yet.**
+**Experimental. V0 is merged. V1 live compatibility is recorded in this pull request.**
 
-This repository has documentation, architectural principles, contribution conventions, experimental methodology, and minimal CI. V1 now includes an experiment-owned Debian 12 GCE template, a pinned Varlock install path, and a controlled `curl` workload. Live workspace create/stop/destroy has not been run. No isolation boundary, ordinary CLI fulfillment claim, agent runtime, or Runtime Conditions adapter has been demonstrated here.
+This repository has documentation, architectural principles, contribution conventions, experimental methodology, and minimal CI. V1 installed pinned Varlock `1.26.0` in a fresh Debian 12 GCE Coder workspace and exercised the credential proxy with a controlled `curl` request to the GitHub API. That result is compatibility evidence. No isolation boundary, ordinary CLI fulfillment claim, agent runtime, or Runtime Conditions adapter has been demonstrated here.
 
 See [ROADMAP.md](ROADMAP.md) for the sequential milestones and [experiments/README.md](experiments/README.md) for the experiment index.
 
@@ -64,7 +64,7 @@ Conceptual architecture and trust boundaries are in [docs/architecture.md](docs/
 | --- | --- |
 | Repository documentation and agent conventions | Complete |
 | Minimal documentation/hygiene CI | Complete |
-| Varlock operation in a Coder workspace | Scaffolding in progress; live evidence not recorded |
+| Varlock operation in a Coder workspace | Live proxy compatibility recorded; isolation not claimed |
 | Agent credential trust boundary | Not started |
 | Ordinary CLI fulfillment | Not started |
 | AI agent consumption | Not started |
@@ -72,7 +72,7 @@ Conceptual architecture and trust boundaries are in [docs/architecture.md](docs/
 | Reusable Coder modules | Not started |
 | Remote proxy / workload identity | Not started |
 
-The V1 template is experiment scaffolding only. It is not an active everyday template. No live Coder or cloud infrastructure is created or modified by this pull request.
+The V1 template is experiment-owned. It is not an active everyday template. Live Experiment 001 created and destroyed isolated `v1c-*` resources only. `gcp-development` and `gcp-dev` were left unchanged.
 
 ## Documentation
 
@@ -81,7 +81,7 @@ The V1 template is experiment scaffolding only. It is not an active everyday tem
 - [docs/README.md](docs/README.md) — documentation index
 - [docs/architecture.md](docs/architecture.md) — conceptual architecture, trust boundaries, and open questions
 - [experiments/README.md](experiments/README.md) — experiment index and evidence rules
-- [experiments/001-coder-varlock/README.md](experiments/001-coder-varlock/README.md) — V1 experiment record and scaffolding
+- [experiments/001-coder-varlock/README.md](experiments/001-coder-varlock/README.md) — V1 experiment record
 - [templates/v1-coder-varlock/README.md](templates/v1-coder-varlock/README.md) — experiment-owned V1 Coder template
 
 ## Security limitations

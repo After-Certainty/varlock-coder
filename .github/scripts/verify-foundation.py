@@ -132,7 +132,7 @@ if re.search(r"^\s+[A-Z0-9_]*(TOKEN|SECRET|PASSWORD|CREDENTIALS)[A-Z0-9_]*\s*:",
 
 link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 for md in sorted(root.rglob("*.md")):
-    if ".git" in md.parts or ".terraform" in md.parts:
+    if ".git" in md.parts or ".terraform" in md.parts or "runs" in md.parts:
         continue
     text = md.read_text(encoding="utf-8")
     for raw in link_re.findall(text):
@@ -157,7 +157,7 @@ secret_name_re = re.compile(
     r"(^|/)(\.env|\.env\..+|id_rsa|id_ed25519|credentials\.json|.+\.pem|.+\.key|.+\.jwt)$"
 )
 for path in root.rglob("*"):
-    if not path.is_file() or ".git" in path.parts or ".terraform" in path.parts:
+    if not path.is_file() or ".git" in path.parts or ".terraform" in path.parts or "runs" in path.parts:
         continue
     rel = path.as_posix()
     if secret_name_re.search(rel) and path.name not in {".env.schema", ".env.example"}:

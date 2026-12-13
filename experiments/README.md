@@ -2,14 +2,14 @@
 
 Index of reproducible experiments for varlock-coder.
 
-V0 established the index, numbering convention, and evidence rules. Experiment 001 scaffolding exists. No live implementation experiment has been recorded yet.
+V0 established the index, numbering convention, and evidence rules. Experiment 001 recorded a successful Varlock proxy exercise in a fresh Coder workspace. That result is compatibility evidence, not isolation.
 
 ## Index
 
 | ID | Directory | Milestone | Status | Result |
 | --- | --- | --- | --- | --- |
 | — | — | V0 | No experiment | Repository foundation only |
-| 001 | [001-coder-varlock](001-coder-varlock/README.md) | V1 | Scaffolding | Live run not recorded |
+| 001 | [001-coder-varlock](001-coder-varlock/README.md) | V1 | Recorded | Proxy `curl` to GitHub succeeded; cleanup completed; isolation not claimed |
 
 Suggested later directories, created only when the corresponding milestone starts:
 

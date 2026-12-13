@@ -28,9 +28,17 @@ assert "template Terraform and scripts do not mention PADE" bash -c "! grep -Rqi
 assert "template Terraform and scripts do not mention Runtime Conditions" bash -c "! grep -RqiE 'runtimeconditions|rc-pade' '$TEMPLATE' --include='*.tf' --include='*.sh' --include='*.tftpl'"
 assert "live harness requires operator approval" grep -q 'VARLOCK_CODER_V1_LIVE' "$EXP/harness/run.sh"
 assert "live harness refuses gcp-dev" grep -q 'gcp-dev' "$EXP/harness/run.sh"
+assert "generated workspace names stay inside v1c-* ownership" grep -q 'NAME_PREFIX}-w-' "$EXP/harness/run.sh"
 assert "cleanup refuses gcp-development" grep -q 'gcp-development' "$EXP/harness/cleanup.sh"
+assert "live harness uses public IP on the no-NAT dogfood project" grep -q 'ENABLE_PUBLIC_IP="${ENABLE_PUBLIC_IP:-true}"' "$EXP/harness/run.sh"
+assert "live harness keeps the template lockfile" grep -q "rsync -a --exclude '.terraform'" "$EXP/harness/run.sh"
+assert "cleanup verifies protected resources remain" grep -q 'protected workspace gcp-dev is missing after cleanup' "$EXP/harness/cleanup.sh"
+assert "cleanup reads Coder template list JSON wrapper" grep -q 'item.get("Template", item)' "$EXP/harness/cleanup.sh"
+assert "live harness preflights the disposable GitHub token" grep -q 'github_preflight' "$EXP/harness/run.sh"
+assert "live harness captures proxy stderr" grep -q '2>&1' "$EXP/harness/run.sh"
 
-if bash "$EXP/harness/run.sh" >/tmp/v1-harness-refuse.out 2>&1; then
+if env -u VARLOCK_CODER_V1_LIVE -u VARLOCK_V1_GITHUB_TOKEN \
+  bash "$EXP/harness/run.sh" >/tmp/v1-harness-refuse.out 2>&1; then
   printf 'FAIL: live harness ran without VARLOCK_CODER_V1_LIVE=1\n' >&2
   fail=1
 else

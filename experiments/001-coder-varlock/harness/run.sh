@@ -15,6 +15,10 @@ PROTECTED_TEMPLATE_NAME="gcp-development"
 PROTECTED_WORKSPACE_NAME="gcp-dev"
 DOGFOOD_PROJECT_ID="${DOGFOOD_PROJECT_ID:-after-certainty}"
 DOGFOOD_WORKSPACE_SA="${DOGFOOD_WORKSPACE_SA:-pade-coder-workspace@after-certainty.iam.gserviceaccount.com}"
+# This dogfood project has no Cloud NAT. Match the demonstrated GCE egress path.
+ENABLE_PUBLIC_IP="${ENABLE_PUBLIC_IP:-true}"
+EVIDENCE_FILE=""
+PROXY_RAN=0
 
 say() { printf 'v1-harness: %s\n' "$*"; }
 die() { printf 'v1-harness: ERROR: %s\n' "$*" >&2; exit 1; }
@@ -36,14 +40,31 @@ refuse_protected_name() {
   ((${#name} <= 32)) || die "$kind name exceeds Coder's 32-character limit: $name"
 }
 
+github_preflight() {
+  local hdr body code
+  umask 077
+  hdr="$(mktemp)"
+  body="$(mktemp)"
+  {
+    printf 'Accept: application/vnd.github+json\n'
+    printf 'Authorization: Bearer %s\n' "$VARLOCK_V1_GITHUB_TOKEN"
+    printf 'X-GitHub-Api-Version: 2022-11-28\n'
+    printf 'User-Agent: varlock-coder-v1\n'
+  } >"$hdr"
+  code="$(curl --silent --show-error --output "$body" --write-out '%{http_code}' \
+    --header @"$hdr" https://api.github.com/user || true)"
+  rm -f "$hdr" "$body"
+  [[ "$code" == "200" ]] || die "disposable GitHub token failed GitHub /user with HTTP ${code}"
+}
+
 if [[ "${VARLOCK_CODER_V1_LIVE:-}" != "1" ]]; then
   die "refusing live run without VARLOCK_CODER_V1_LIVE=1"
 fi
 if [[ "${CODER:-}" == "true" && "${CODER_WORKSPACE_NAME:-}" == "$PROTECTED_WORKSPACE_NAME" ]]; then
   die "refusing to run the live harness from protected workspace gcp-dev"
 fi
-if [[ -z "${VARLOCK_V1_GITHUB_TOKEN:-}" ]]; then
-  die "VARLOCK_V1_GITHUB_TOKEN must be set to a disposable GitHub token"
+if [[ "$(hostname -s 2>/dev/null || hostname)" == "$PROTECTED_WORKSPACE_NAME" ]]; then
+  die "refusing to run the live harness from protected workspace gcp-dev"
 fi
 
 require_cmd "$CODER_BIN"
@@ -54,11 +75,18 @@ require_cmd tar
 who="$("$CODER_BIN" whoami 2>&1)" || die "coder whoami failed; authenticate first"
 printf '%s\n' "$who" | grep -qi 'authenticated' || die "coder does not appear authenticated"
 
+# Check the disposable token before creating any Coder or GCE resource.
+if [[ -n "${VARLOCK_V1_GITHUB_TOKEN:-}" ]]; then
+  require_cmd curl
+  say "checking disposable GitHub token against /user"
+  github_preflight
+fi
+
 stamp="$(date -u +%Y%m%d%H%M%S)"
 rand="$(python3 -c 'import secrets; print(secrets.token_hex(3))')"
 RUN_ID="${RUN_ID:-${stamp}-${rand}}"
 TEMPLATE_NAME="${TEMPLATE_NAME:-${NAME_PREFIX}-${stamp}-${rand}}"
-WS_NAME="${WS_NAME:-${NAME_PREFIX}w-${stamp}-${rand}}"
+WS_NAME="${WS_NAME:-${NAME_PREFIX}-w-${stamp}-${rand}}"
 refuse_protected_name template "$TEMPLATE_NAME"
 refuse_protected_name workspace "$WS_NAME"
 
@@ -77,20 +105,37 @@ umask 077
 cleanup() {
   local status=$?
   if [[ -x "$HARNESS_DIR/cleanup.sh" ]]; then
-    RUN_DIR="$RUN_DIR" OWNED_FILE="$OWNED_FILE" CODER_BIN="$CODER_BIN" \
-      "$HARNESS_DIR/cleanup.sh" || status=1
+    if RUN_DIR="$RUN_DIR" OWNED_FILE="$OWNED_FILE" CODER_BIN="$CODER_BIN" \
+      "$HARNESS_DIR/cleanup.sh"; then
+      if [[ -n "$EVIDENCE_FILE" && -f "$EVIDENCE_FILE" ]]; then
+        {
+          echo
+          echo "- Cleanup: experiment-owned workspace and template destroyed"
+          echo "- Protected resources retained: workspace \`$PROTECTED_WORKSPACE_NAME\`, template \`$PROTECTED_TEMPLATE_NAME\`"
+        } >>"$EVIDENCE_FILE"
+      fi
+    else
+      status=1
+      if [[ -n "$EVIDENCE_FILE" && -f "$EVIDENCE_FILE" ]]; then
+        {
+          echo
+          echo "- Cleanup: FAILED; inspect owned-resources manifest before retrying"
+        } >>"$EVIDENCE_FILE"
+      fi
+    fi
   fi
   exit "$status"
 }
 trap cleanup EXIT INT TERM
 
-rsync -a --exclude '.terraform' --exclude '.terraform.lock.hcl' "$TEMPLATE_SRC/" "$STAGE_DIR/"
+# Keep the provider lockfile so the live template uses the validated pins.
+rsync -a --exclude '.terraform' "$TEMPLATE_SRC/" "$STAGE_DIR/"
 
 vars_file="$RUN_DIR/template-vars.yaml"
 cat >"$vars_file" <<EOF
-project_id: ${DOGFOOD_PROJECT_ID}
-workspace_service_account: ${DOGFOOD_WORKSPACE_SA}
-enable_public_ip: false
+project_id: "${DOGFOOD_PROJECT_ID}"
+workspace_service_account: "${DOGFOOD_WORKSPACE_SA}"
+enable_public_ip: "${ENABLE_PUBLIC_IP}"
 EOF
 
 say "creating isolated template $TEMPLATE_NAME"
@@ -101,58 +146,122 @@ say "creating isolated template $TEMPLATE_NAME"
   --yes
 
 say "creating isolated workspace $WS_NAME"
-"$CODER_BIN" create "$WS_NAME" --template "$TEMPLATE_NAME" --yes
+"$CODER_BIN" create "$WS_NAME" \
+  --template "$TEMPLATE_NAME" \
+  --use-parameter-defaults \
+  --parameter "gcp_region=us-central1-a" \
+  --yes
 
-say "waiting for workspace agent"
+say "waiting for workspace agent and pinned Varlock"
 "$CODER_BIN" ssh "$WS_NAME" -- true
 
 remote_dir="/tmp/varlock-coder-v1-$RUN_ID"
 "$CODER_BIN" ssh "$WS_NAME" -- "mkdir -p '$remote_dir'"
 tar -C "$EXP_DIR" -cf - .env.schema workload/github-user.sh \
-  | "$CODER_BIN" ssh "$WS_NAME" -- "tar -C '$remote_dir' -xf -"
+  | "$CODER_BIN" ssh "$WS_NAME" -- "tar -C '$remote_dir' -xf - && chmod +x '$remote_dir/workload/github-user.sh'"
 
-# Pass the disposable token on stdin so it is not written into the evidence
-# log or a remote argv that the harness records.
+install_log="$RUN_DIR/template-exercise.log"
 {
-  printf 'export GITHUB_TOKEN=%q\n' "$VARLOCK_V1_GITHUB_TOKEN"
-  cat <<'REMOTE'
+  echo "host=$(hostname)"
+  echo "coder_workspace_name=${CODER_WORKSPACE_NAME:-unset}"
+  "$CODER_BIN" ssh "$WS_NAME" -- "bash -s -- '$remote_dir'" <<'REMOTE'
 set -euo pipefail
 cd "$1"
 echo "os=$(. /etc/os-release && printf '%s %s' "$NAME" "$VERSION_ID")"
 echo "arch=$(uname -m)"
 echo "varlock=$(varlock --version)"
+echo "varlock_path=$(command -v varlock)"
+REMOTE
+} | tee "$install_log"
+
+grep -q 'Debian' "$install_log" || die "workspace OS is not Debian"
+grep -Eq 'arch=(x86_64|amd64)' "$install_log" || die "workspace arch is not x86_64"
+grep -Eq 'varlock=.*1\.26\.0' "$install_log" || die "workspace did not report Varlock 1.26.0"
+
+proxy_rc=0
+if [[ -n "${VARLOCK_V1_GITHUB_TOKEN:-}" ]]; then
+  # Pass the disposable token on stdin so it is not written into the evidence
+  # log or a remote argv that the harness records. Capture stderr so a failed
+  # workload is preserved in the sanitized log.
+  set +e
+  {
+    printf 'export GITHUB_TOKEN=%q\n' "$VARLOCK_V1_GITHUB_TOKEN"
+    cat <<'REMOTE'
+set -euo pipefail
+cd "$1"
 echo "proxy-rules-begin"
 varlock proxy rules
 echo "proxy-rules-end"
 varlock proxy run -- "$PWD/workload/github-user.sh"
 REMOTE
-} | "$CODER_BIN" ssh "$WS_NAME" -- "bash -s -- '$remote_dir'" \
-  | tee "$RUN_DIR/proxy-exercise.log"
-
-if grep -F "$VARLOCK_V1_GITHUB_TOKEN" "$RUN_DIR/proxy-exercise.log" >/dev/null; then
-  die "sanitized log contains the disposable token; refusing to keep evidence"
+  } | "$CODER_BIN" ssh "$WS_NAME" -- "bash -s -- '$remote_dir'" 2>&1 \
+    | tee "$RUN_DIR/proxy-exercise.log"
+  proxy_rc=${PIPESTATUS[1]}
+  set -e
+else
+  say "VARLOCK_V1_GITHUB_TOKEN is unset; recording template exercise only"
 fi
 
-say "stopping workspace $WS_NAME"
-"$CODER_BIN" stop "$WS_NAME" --yes
-say "starting workspace $WS_NAME"
-"$CODER_BIN" start "$WS_NAME" --yes
-"$CODER_BIN" ssh "$WS_NAME" -- "varlock --version"
+if [[ -n "${VARLOCK_V1_GITHUB_TOKEN:-}" ]]; then
+  if grep -F "$VARLOCK_V1_GITHUB_TOKEN" "$RUN_DIR/proxy-exercise.log" >/dev/null; then
+    die "sanitized log contains the disposable token; refusing to keep evidence"
+  fi
+  if [[ "$proxy_rc" -eq 0 ]] && grep -q 'github-user: HTTP 200' "$RUN_DIR/proxy-exercise.log"; then
+    PROXY_RAN=1
+  fi
+fi
 
-evidence_file="$EVIDENCE_DIR/RUN-${RUN_ID}.md"
+if [[ "$PROXY_RAN" -eq 1 ]]; then
+  say "stopping workspace $WS_NAME"
+  "$CODER_BIN" stop "$WS_NAME" --yes
+  say "starting workspace $WS_NAME"
+  "$CODER_BIN" start "$WS_NAME" --yes
+  restart_log="$RUN_DIR/restart-exercise.log"
+  "$CODER_BIN" ssh "$WS_NAME" -- "varlock --version" | tee "$restart_log"
+  grep -q '1.26.0' "$restart_log" || die "Varlock 1.26.0 missing after workspace restart"
+fi
+
+EVIDENCE_FILE="$EVIDENCE_DIR/RUN-${RUN_ID}.md"
 {
   echo "# Experiment 001 live run"
   echo
   echo "- Run ID: \`$RUN_ID\`"
+  echo "- Host: operator Coder CLI machine outside \`gcp-dev\`"
   echo "- Template: \`$TEMPLATE_NAME\`"
   echo "- Workspace: \`$WS_NAME\`"
+  echo "- Public IP: \`$ENABLE_PUBLIC_IP\` (dogfood project has no Cloud NAT)"
   echo "- Isolation claim: none. V1 records compatibility only."
-  echo "- Sanitized proxy exercise:"
+  echo "- Template exercise:"
   echo
   echo '```'
-  cat "$RUN_DIR/proxy-exercise.log"
+  cat "$install_log"
   echo '```'
-} >"$evidence_file"
+  if [[ -f "$RUN_DIR/restart-exercise.log" ]]; then
+    echo
+    echo "- Restart exercise:"
+    echo
+    echo '```'
+    cat "$RUN_DIR/restart-exercise.log"
+    echo '```'
+  fi
+  if [[ -f "$RUN_DIR/proxy-exercise.log" ]]; then
+    echo
+    echo "- Sanitized proxy exercise:"
+    echo
+    echo '```'
+    cat "$RUN_DIR/proxy-exercise.log"
+    echo '```'
+  elif [[ -z "${VARLOCK_V1_GITHUB_TOKEN:-}" ]]; then
+    echo
+    echo "- Proxy exercise: not run. \`VARLOCK_V1_GITHUB_TOKEN\` was unset."
+  fi
+} >"$EVIDENCE_FILE"
 
-say "wrote sanitized evidence to $evidence_file"
+say "wrote sanitized evidence to $EVIDENCE_FILE"
+if [[ -n "${VARLOCK_V1_GITHUB_TOKEN:-}" && "$PROXY_RAN" -ne 1 ]]; then
+  die "controlled GitHub workload did not report HTTP 200"
+fi
+if [[ "$PROXY_RAN" -ne 1 ]]; then
+  die "template exercise recorded; proxy exercise still requires a disposable VARLOCK_V1_GITHUB_TOKEN"
+fi
 say "cleanup will destroy experiment-owned workspace and template"

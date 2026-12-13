@@ -21,7 +21,7 @@ Do not publish this template over `gcp-development`, and do not use workspace `g
   - `github.com` release downloads
   - `api.github.com`
 
-With `enable_public_ip=false`, place the instance on a subnet that already has Cloud NAT or equivalent egress.
+With `enable_public_ip=false`, place the instance on a subnet that already has Cloud NAT or equivalent egress. The current dogfood project has no Cloud NAT; live Experiment 001 therefore sets `enable_public_ip=true`, matching the demonstrated `gcp-dev` egress path.
 
 ## Template variables
 
@@ -49,4 +49,4 @@ With `enable_public_ip=false`, place the instance on a subnet that already has C
 
 The install script downloads the release archive and `checksums.txt`, confirms the pinned digest is listed, and verifies the archive before installing `/usr/local/bin/varlock`.
 
-Live workspace creation is operator-approved Experiment 001 work. This directory is scaffolding until that run records evidence.
+Live workspace creation is operator-approved Experiment 001 work. Sanitized live evidence is recorded in [experiments/001-coder-varlock](../../experiments/001-coder-varlock/README.md).
