@@ -21,13 +21,13 @@ This roadmap does not implement Varlock, Coder, Runtime Conditions, or PADE beha
 | [V0](#v0--repository-foundation) | `COMPLETE` | Can the repository establish documentation, conventions, architecture, experimental method, and minimal CI without starting implementation? |
 | [V1](#v1--varlock-operation-in-a-coder-environment) | `COMPLETE` | Can the currently released Varlock credential proxy operate successfully within infrastructure provisioned by Coder? |
 | [V2](#v2--agent-credential-trust-boundary) | `COMPLETE` | Can an agent exercise authorized operations through Varlock without obtaining the underlying credential or bypassing the intended enforcement boundary? |
-| [V3](#v3--ordinary-cli-fulfillment) | `PLANNED` | Can existing command-line tools exercise authorized capabilities through Varlock without application-specific changes? |
+| [V3](#v3--ordinary-cli-fulfillment) | `COMPLETE` | Can existing command-line tools exercise authorized capabilities through Varlock without application-specific changes? |
 | [V4](#v4--ai-agent-consumption) | `PLANNED` | Can an existing AI coding agent use ordinary CLI tooling through the established Varlock credential mediation boundary? |
 | [V5](#v5--runtime-conditions-interoperability) | `PLANNED` | Can validated Runtime Conditions demand drive Varlock-mediated fulfillment in a Coder environment? |
 | [V6](#v6--reusable-coder-integration) | `PLANNED` | Which components, if any, warrant reusable Coder modules? |
 | [V7](#v7--remote-proxy-and-workload-identity) | `PLANNED` | Can a remotely deployed Varlock credential proxy authenticate workloads using their existing runtime identity rather than shared broker credentials? |
 
-V0 is `COMPLETE` and merged. V1 is `COMPLETE` and merged: a fresh Coder workspace installed pinned Varlock `1.26.0`, a controlled `curl` workload exercised the credential proxy, and owned resources were cleaned up. V1 is compatibility evidence, not an isolation claim. V2 is `COMPLETE` in this pull request. Focused live run `20261213212247-2d4605` demonstrated the corrected fail-closed launcher gate and HTTP 403 control-plane denial from a confined docker guest. Historical runs, including `20261213052411-2fa6e7`, remain preserved. V3 stays `PLANNED` until this reviewed pull request is merged, and only if later CLI processes run inside the guest boundary.
+V0 is `COMPLETE` and merged. V1 is `COMPLETE` and merged: a fresh Coder workspace installed pinned Varlock `1.26.0`, a controlled `curl` workload exercised the credential proxy, and owned resources were cleaned up. V1 is compatibility evidence, not an isolation claim. V2 is `COMPLETE` and merged. Focused live run `20261213212247-2d4605` demonstrated the corrected fail-closed launcher gate and HTTP 403 control-plane denial from a confined docker guest. Historical runs, including `20261213052411-2fa6e7`, remain preserved. V3 is `COMPLETE` in this pull request. Live run `20261213224922-42db9a` ran pinned GitHub CLI `2.107.0` inside that confined guest, completed authorized `gh api user` through Varlock, and kept the V2 negative cases intact. V4 stays `PLANNED` until this reviewed pull request is merged, and only if later agent processes run inside the guest boundary.
 
 ## Governing principles
 
@@ -305,7 +305,7 @@ Do not weaken V2 acceptance criteria, and do not treat a recorded isolation fail
 
 ## V3 — Ordinary CLI fulfillment
 
-**Status:** `PLANNED`
+**Status:** `COMPLETE`
 
 ### Architectural question
 
@@ -366,6 +366,8 @@ Upstream Varlock notes say Go tools including `gh` work with the proxy on Linux 
 ### Decision gate
 
 Proceed to V4 only if V2 isolation remains intact and an ordinary CLI can use that boundary. If the chosen CLI is incompatible, a reviewed decision may select a different CLI or record the limitation. A V2 isolation failure still blocks V4. CLI incompatibility is not a substitute for the V2 security gate.
+
+Experiment 003 recorded that gate in live run `20261213224922-42db9a`. Pinned GitHub CLI `2.107.0` ran inside the confined docker guest. The guest completed authorized `gh api user` through Varlock with a placeholder, recorded login `ksteffe` and id `43043`, and rejected unauthorized `gh` `POST /user` by proxy policy. The same run kept the V2 negative cases intact, including credential-access, bypass, destination, unauthorized-operation, and HTTP 403 control-plane denials. Required CLI configuration included isolated `GH_CONFIG_DIR`, unset `GH_TOKEN`, disabled prompts, update checks, and telemetry, and no debug logging. Cleanup destroyed the experiment-owned workspace and template. Protected `gcp-dev` and `gcp-development` remained. Proceed to V4 only after this reviewed pull request is merged, and only if later agent processes run inside the guest boundary.
 
 ---
 

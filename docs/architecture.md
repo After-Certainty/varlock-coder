@@ -142,6 +142,8 @@ trusted mediation side
 
 The V2 mechanism is Varlock `1.26.0` `proxy run --sandbox=docker`, with a launcher-owned host relay from the docker gateway to the loopback proxy. Focused live run `20261213212247-2d4605` demonstrated confined-guest GitHub mediation on that path, including fail-closed launcher setup and HTTP 403 denial of an unauthorized control request. Historical run `20261213052411-2fa6e7` is preserved. Its loopback control result of HTTP 400 came from an origin-form request and is not treated as missing-token denial. Earlier docker attempts that could not complete authorized mediation, and the hung review-fix re-run, are preserved as failed evidence. A UID/iptables guest also passed the probe set in one unaccepted run; the recorded isolation result remains the docker guest.
 
+Experiment 003 reused that guest boundary for ordinary CLI fulfillment. Live run `20261213224922-42db9a` ran pinned GitHub CLI `2.107.0` inside the confined guest. The CLI completed authorized `gh api user` through Varlock and did not receive the underlying credential. The same run kept the V2 negative cases intact.
+
 Candidate mechanisms described by upstream Varlock docs, none of them chosen here:
 
 - macOS `--sandbox` jail. Typical GCE Coder workspaces are Linux, so this may be inapplicable.
@@ -159,7 +161,7 @@ These remain questions until experiments produce evidence:
 2. Which Coder workspace runtime, if any, can keep the agent from reading credentials, proxy private state, or credential-resolution sources? Experiment 002 recorded a confined docker guest that could not read the tested credential files, schema, or CA private key. The workspace login user remains trusted launcher authority.
 3. Does enabling Docker in a Coder workspace, or exposing the Docker socket, invalidate a claimed isolation boundary? Docker on the trusted launcher did not by itself invalidate the guest boundary, because the guest could not use the Docker socket or daemon. Giving the guest that socket would invalidate the claim.
 4. Can the agent be denied direct egress so that proxy bypass and `NO_PROXY` localhost exceptions fail closed? Experiment 002 recorded direct GitHub and metadata failure from the docker guest with proxy variables unset.
-5. Which ordinary CLIs honor the proxy and CA environment on the chosen workspace OS? Upstream notes say Go tools such as `gh` work on Linux and not on macOS because of system-keychain CA verification. That is a hypothesis for V3, not a Coder result.
+5. Which ordinary CLIs honor the proxy and CA environment on the chosen workspace OS? Experiment 003 recorded that pinned GitHub CLI `2.107.0` honored the injected proxy and CA environment inside the Debian 12 confined guest and completed authorized `gh api user`. That result is one CLI on one workspace OS. It is not a catalog of other CLIs, and it is not a macOS result.
 6. How should early experiments handle Varlock’s public-TLS injection requirement if they use controlled local APIs?
 7. Which trusted components must remain outside the agent boundary: proxy process, schema, session CA, plugin caches, operator policy files, and Coder agent material?
 8. Can an existing AI coding agent use ordinary CLI tooling through the same boundary without agent-specific Varlock changes?
@@ -172,10 +174,10 @@ These remain questions until experiments produce evidence:
 
 This repository does not currently claim:
 
-- that GitHub CLI or any other ordinary CLI is proxy-compatible in this environment
+- that any ordinary CLI other than the tested GitHub CLI `2.107.0` guest path is proxy-compatible in this environment
 - that an AI agent can complete authorized API work through the mediation boundary
 - that Runtime Conditions demand can drive Varlock fulfillment here
 - that a remote proxy can authenticate Coder or Cursor Cloud Agent identity
 - that an unrestricted workspace login user is isolated from credentials
 
-Those claims require later milestone evidence. V1 recorded Varlock proxy compatibility in Coder. V2 recorded confined-guest credential unavailability for the tested docker guest only.
+Those claims require later milestone evidence. V1 recorded Varlock proxy compatibility in Coder. V2 recorded confined-guest credential unavailability for the tested docker guest only. V3 recorded GitHub CLI fulfillment inside that guest only.

@@ -2,7 +2,7 @@
 
 Independent, open-source experiment investigating whether [Varlock](https://varlock.dev/) credential mediation can fulfill the needs of AI agents that run inside [Coder](https://github.com/coder/coder)-provisioned development environments.
 
-This repository records V1 Varlock proxy compatibility in a Coder workspace and a V2 confined-guest credential boundary. It does not yet demonstrate ordinary CLI fulfillment, AI agent consumption, or Runtime Conditions interoperability.
+This repository records V1 Varlock proxy compatibility in a Coder workspace, a V2 confined-guest credential boundary, and V3 ordinary GitHub CLI fulfillment inside that guest. It does not yet demonstrate AI agent consumption or Runtime Conditions interoperability.
 
 ## Motivation
 
@@ -14,9 +14,9 @@ The longer-term objective is reproducible implementation evidence that can infor
 
 ## Status
 
-**Experimental. V0 and V1 are merged. V2 confined-guest isolation is recorded in this pull request and remains open for review.**
+**Experimental. V0, V1, and V2 are merged. V3 ordinary CLI fulfillment is recorded in this pull request and remains open for review.**
 
-This repository has documentation, architectural principles, contribution conventions, experimental methodology, and minimal CI. V1 installed pinned Varlock `1.26.0` in a fresh Debian 12 GCE Coder workspace and exercised the credential proxy with a controlled `curl` request to the GitHub API. That result is compatibility evidence. V2 then ran a confined docker guest in a fresh workspace of the same class. Focused live run `20261213212247-2d4605` used a placeholder, completed authorized GitHub `GET /user` through Varlock, failed credential-access, bypass, destination, and unauthorized-operation probes, and denied an unauthorized control request with HTTP 403. Historical run `20261213052411-2fa6e7` is preserved. Ordinary CLI fulfillment, AI agent consumption, and Runtime Conditions interoperability have not been demonstrated here.
+This repository has documentation, architectural principles, contribution conventions, experimental methodology, and minimal CI. V1 installed pinned Varlock `1.26.0` in a fresh Debian 12 GCE Coder workspace and exercised the credential proxy with a controlled `curl` request to the GitHub API. That result is compatibility evidence. V2 then ran a confined docker guest in a fresh workspace of the same class. Focused live run `20261213212247-2d4605` used a placeholder, completed authorized GitHub `GET /user` through Varlock, failed credential-access, bypass, destination, and unauthorized-operation probes, and denied an unauthorized control request with HTTP 403. Historical run `20261213052411-2fa6e7` is preserved. V3 ran pinned GitHub CLI `2.107.0` inside that confined guest. Live run `20261213224922-42db9a` completed authorized `gh api user` through Varlock, kept the V2 negative cases intact, and rejected unauthorized `gh` `POST /user` by proxy policy. AI agent consumption and Runtime Conditions interoperability have not been demonstrated here.
 
 See [ROADMAP.md](ROADMAP.md) for the sequential milestones and [experiments/README.md](experiments/README.md) for the experiment index.
 
@@ -66,13 +66,13 @@ Conceptual architecture and trust boundaries are in [docs/architecture.md](docs/
 | Minimal documentation/hygiene CI | Complete |
 | Varlock operation in a Coder workspace | Live proxy compatibility recorded; isolation not claimed by V1 |
 | Agent credential trust boundary | Confined docker guest boundary recorded; residual risks documented |
-| Ordinary CLI fulfillment | Not started |
+| Ordinary CLI fulfillment | Confined-guest GitHub CLI fulfillment recorded; residual risks documented |
 | AI agent consumption | Not started |
 | Runtime Conditions interoperability | Not started |
 | Reusable Coder modules | Not started |
 | Remote proxy / workload identity | Not started |
 
-The V1 and V2 templates are experiment-owned. They are not active everyday templates. Live Experiment 001 created and destroyed isolated `v1c-*` resources only. Live Experiment 002 created and destroyed isolated `v2c-*` resources only. `gcp-development` and `gcp-dev` were left unchanged.
+The V1, V2, and V3 templates are experiment-owned. They are not active everyday templates. Live Experiment 001 created and destroyed isolated `v1c-*` resources only for the recorded proxy exercise. Isolated `v1c-varlock` and `v1c-work` remain available for operator workspace use. Live Experiment 002 created and destroyed isolated `v2c-*` resources only. Live Experiment 003 created and destroyed isolated `v3c-*` resources only. `gcp-development` and `gcp-dev` were left unchanged.
 
 ## Documentation
 
@@ -83,12 +83,14 @@ The V1 and V2 templates are experiment-owned. They are not active everyday templ
 - [experiments/README.md](experiments/README.md) — experiment index and evidence rules
 - [experiments/001-coder-varlock/README.md](experiments/001-coder-varlock/README.md) — V1 experiment record
 - [experiments/002-agent-trust-boundary/README.md](experiments/002-agent-trust-boundary/README.md) — V2 experiment record
+- [experiments/003-cli-fulfillment/README.md](experiments/003-cli-fulfillment/README.md) — V3 experiment record
 - [templates/v1-coder-varlock/README.md](templates/v1-coder-varlock/README.md) — experiment-owned V1 Coder template
 - [templates/v2-agent-trust-boundary/README.md](templates/v2-agent-trust-boundary/README.md) — experiment-owned V2 Coder template
+- [templates/v3-cli-fulfillment/README.md](templates/v3-cli-fulfillment/README.md) — experiment-owned V3 Coder template
 
 ## Security limitations
 
-V2 recorded a confined-guest isolation result for one live Coder workspace class, including the fail-closed launcher gate and HTTP 403 control-plane denial on run `20261213212247-2d4605`. Ordinary CLI fulfillment, AI agent consumption, and Runtime Conditions interoperability are not claimed. The unrestricted workspace login user is the trusted launcher, and it is outside the demonstrated agent boundary.
+V2 recorded a confined-guest isolation result for one live Coder workspace class, including the fail-closed launcher gate and HTTP 403 control-plane denial on run `20261213212247-2d4605`. V3 recorded GitHub CLI `2.107.0` fulfillment inside that guest on run `20261213224922-42db9a`. AI agent consumption and Runtime Conditions interoperability are not claimed. The unrestricted workspace login user is the trusted launcher, and it is outside the demonstrated agent and CLI boundary.
 
 Installing Varlock beside an unrestricted agent process does not establish credential isolation. Upstream Varlock documentation describes the credential proxy as a preview whose flags and behavior may change, and states that a same-host, same-user proxy raises the bar rather than drawing a hard boundary. A determined process with the same user identity can still attempt to reach credential sources, bypass proxy environment variables, or leave the proxy’s process tree.
 
