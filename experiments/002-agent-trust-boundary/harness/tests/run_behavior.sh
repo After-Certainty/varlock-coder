@@ -40,7 +40,7 @@ setup_case() {
   export EVIDENCE_DIR="$CASE_DIR/evidence"
   export VARLOCK_CODER_V2_LIVE=1
   unset VARLOCK_V2_GITHUB_TOKEN || true
-  unset FAKE_CURL_CODE FAKE_LEAK_TOKEN FAKE_CODER_SLEEP || true
+  unset FAKE_CURL_CODE FAKE_LEAK_TOKEN FAKE_CODER_SLEEP FAKE_BOUNDARY_MODE || true
   chmod +x "$CODER_BIN" "$CURL_BIN" "$HARNESS_DIR/lookup.py"
   python3 "$CODER_BIN" whoami >/dev/null
 }
@@ -360,6 +360,58 @@ elif [[ -e "$FAKE_CODER_STATE/templates/v2c-preflight1" || -e "$CASE_DIR/runs/pr
   fail_case "failed GitHub preflight created resources"
 else
   pass "failed GitHub preflight creates no Coder resources"
+fi
+
+setup_case
+if run_harness "$CASE_DIR/out/uid-aggregate.log" \
+  VARLOCK_V2_GITHUB_TOKEN="$SYNTH_TOKEN" FAKE_BOUNDARY_MODE=uid-aggregate \
+  RUN_ID="uid1" TEMPLATE_NAME="v2c-uid1" WS_NAME="v2c-w-uid1"; then
+  fail_case "UID fallback evidence was accepted as the V2 boundary"
+else
+  pass "UID fallback evidence is ineligible for V2 acceptance"
+fi
+
+setup_case
+if run_harness "$CASE_DIR/out/missing-inspect.log" \
+  VARLOCK_V2_GITHUB_TOKEN="$SYNTH_TOKEN" FAKE_BOUNDARY_MODE=missing-inspect \
+  RUN_ID="inspect1" TEMPLATE_NAME="v2c-inspect1" WS_NAME="v2c-w-inspect1"; then
+  fail_case "boundary evidence without a passing guest inspect was accepted"
+else
+  pass "acceptance requires trusted-side guest inspect evidence"
+fi
+
+setup_case
+hang_start="$(date +%s)"
+set +e
+python3 "$HARNESS_DIR/../workload/run_timeout.py" 60 "hang regression" -- \
+  env -u VARLOCK_V2_GITHUB_TOKEN \
+  CODER_BIN="$CODER_BIN" CURL_BIN="$CURL_BIN" \
+  RUNS_ROOT="$RUNS_ROOT" EVIDENCE_DIR="$EVIDENCE_DIR" \
+  FAKE_CODER_STATE="$FAKE_CODER_STATE" \
+  VARLOCK_CODER_V2_LIVE=1 \
+  VARLOCK_V2_GITHUB_TOKEN="$SYNTH_TOKEN" \
+  FAKE_BOUNDARY_MODE=hang \
+  BOUNDARY_TIMEOUT_SEC=2 \
+  RUN_ID="hang1" TEMPLATE_NAME="v2c-hang1" WS_NAME="v2c-w-hang1" \
+  bash "$HARNESS_DIR/run.sh" >"$CASE_DIR/out/hang.log" 2>&1
+hang_rc=$?
+set -e
+hang_elapsed=$(( $(date +%s) - hang_start ))
+if [[ "$hang_rc" -eq 124 ]]; then
+  fail_case "hung boundary exercise exceeded the outer regression deadline"
+elif [[ "$hang_rc" -eq 0 ]]; then
+  fail_case "hung boundary exercise was accepted"
+elif [[ "$hang_elapsed" -gt 45 ]]; then
+  fail_case "hung boundary exercise returned only after ${hang_elapsed}s"
+elif ! grep -q 'timed out' "$CASE_DIR/out/hang.log"; then
+  fail_case "hung boundary exercise did not report a timeout"
+  cat "$CASE_DIR/out/hang.log" >&2 || true
+elif contains_token "$CASE_DIR/out/hang.log" || contains_token "$CASE_DIR/evidence" || contains_token "$CASE_DIR/runs"; then
+  fail_case "hung boundary exercise leaked the synthetic token"
+elif [[ -e "$FAKE_CODER_STATE/workspaces/v2c-w-hang1" || -e "$FAKE_CODER_STATE/templates/v2c-hang1" ]]; then
+  fail_case "hung boundary exercise left owned resources"
+else
+  pass "hung boundary exercise times out, cleans owned resources, and does not hang"
 fi
 
 if ((fail)); then

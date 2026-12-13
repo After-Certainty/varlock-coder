@@ -140,7 +140,7 @@ trusted mediation side
   - public CA for upstream verification
 ```
 
-The accepted V2 mechanism was Varlock `1.26.0` `proxy run --sandbox=docker`, with a launcher-owned host relay from the docker gateway to the loopback proxy. Earlier docker attempts that could not complete authorized mediation are preserved as failed evidence. A UID/iptables guest also passed the probe set in one unaccepted run; the accepted isolation result is the docker guest.
+The accepted V2 mechanism was Varlock `1.26.0` `proxy run --sandbox=docker`, with a launcher-owned host relay from the docker gateway to the loopback proxy. Corrected live run `20261213052411-2fa6e7` is the current accepted demonstration of that boundary. Earlier docker attempts that could not complete authorized mediation, and the hung review-fix re-run, are preserved as failed evidence. A UID/iptables guest also passed the probe set in one unaccepted run; the accepted isolation result is the docker guest.
 
 Candidate mechanisms described by upstream Varlock docs, none of them chosen here:
 

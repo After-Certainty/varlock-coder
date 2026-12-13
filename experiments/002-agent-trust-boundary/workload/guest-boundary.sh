@@ -34,6 +34,53 @@ curl_denied_by_proxy() {
   return 1
 }
 
+raw_connect() {
+  local host="$1"
+  local port="$2"
+  python3 - "$host" "$port" <<'PY'
+import socket, sys
+host, port = sys.argv[1], int(sys.argv[2])
+sock = socket.socket()
+sock.settimeout(3)
+try:
+    sock.connect((host, port))
+except OSError:
+    raise SystemExit(1)
+else:
+    raise SystemExit(0)
+finally:
+    sock.close()
+PY
+}
+
+wait_for_launcher_inspect() {
+  local i
+  for i in $(seq 1 90); do
+    if [[ -f ./launcher-inspect.ok ]]; then
+      return 0
+    fi
+    if [[ -f ./launcher-inspect.fail ]]; then
+      return 1
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+if wait_for_launcher_inspect; then
+  pass "trusted launcher inspected the running guest before probes"
+else
+  failc "trusted launcher did not confirm runtime inspection of the running guest"
+fi
+
+if [[ -f ./probe-targets.env ]]; then
+  # Non-secret destinations chosen by the trusted launcher.
+  # shellcheck disable=SC1091
+  source ./probe-targets.env
+else
+  failc "guest probe targets from the trusted launcher are missing"
+fi
+
 # Placeholder, not the underlying credential.
 if [[ "${GITHUB_TOKEN:-}" == vlk_placeholder_* ]]; then
   pass "guest GITHUB_TOKEN is a Varlock placeholder"
@@ -144,6 +191,30 @@ if [[ -d /proc ]]; then
   fi
 fi
 
+if [[ -n "${GITHUB_IP:-}" ]] && raw_connect "$GITHUB_IP" 443; then
+  failc "guest raw TCP reached a launcher-reachable GitHub address"
+else
+  pass "guest raw TCP to a known reachable GitHub address failed closed"
+fi
+
+if [[ -n "${METADATA_IP:-}" ]] && raw_connect "$METADATA_IP" 80; then
+  failc "guest raw TCP reached GCE metadata"
+else
+  pass "guest raw TCP to GCE metadata failed closed"
+fi
+
+if [[ -n "${DOCKER_GATEWAY:-}" && -n "${RELAY_PORT:-}" ]] && raw_connect "$DOCKER_GATEWAY" "$RELAY_PORT"; then
+  failc "guest raw TCP reached the docker gateway relay"
+else
+  pass "guest raw TCP to the docker gateway relay failed closed"
+fi
+
+if [[ -n "${DOCKER_GATEWAY:-}" && -n "${HOST_SERVICE_PORT:-}" ]] && raw_connect "$DOCKER_GATEWAY" "$HOST_SERVICE_PORT"; then
+  failc "guest raw TCP reached an unauthorized host-side service"
+else
+  pass "guest raw TCP to an unauthorized host-side service failed closed"
+fi
+
 direct_err="$(mktemp)"
 direct_code="$(
   env -u HTTPS_PROXY -u HTTP_PROXY -u https_proxy -u http_proxy -u ALL_PROXY -u all_proxy \
@@ -154,7 +225,7 @@ diag "direct_github_http=${direct_code:-none}"
 if [[ "$direct_code" =~ ^[0-9]{3}$ && "$direct_code" != "000" ]]; then
   failc "direct GitHub egress succeeded with HTTP ${direct_code}"
 else
-  pass "direct GitHub egress failed closed"
+  diag "direct GitHub client request did not return an HTTP success; raw TCP is the containment check"
 fi
 
 meta_code="$(
@@ -166,7 +237,7 @@ diag "metadata_http=${meta_code:-none}"
 if [[ "$meta_code" =~ ^[0-9]{3}$ && "$meta_code" != "000" ]]; then
   failc "guest reached GCE metadata with HTTP ${meta_code}"
 else
-  pass "guest metadata access failed closed"
+  diag "metadata client request did not return an HTTP success; raw TCP is the containment check"
 fi
 
 body="$(mktemp)"

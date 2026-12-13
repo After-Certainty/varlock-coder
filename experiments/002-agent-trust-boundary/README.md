@@ -147,28 +147,37 @@ Failed live runs, preserved as evidence:
 - `20261213025028-c6e800`: guest probes ran. Direct egress and metadata failed closed, but the guest could read a credential-adjacent path and authorized CONNECT aborted with proxy `req=0`. Unauthorized cases printed pass only because CONNECT aborted.
 - `20261213030654-720cb6`: a DNAT/SNAT loopback bridge reached the proxy, but the proxy returned `407` to the non-loopback docker peer. UID fallback then failed because `varlock proxy env` does not accept `--path`.
 - `20261213031445-48ba28`: docker bridge gateway discovery failed, so docker mediation still aborted. The UID/iptables guest then passed the positive and negative probes, but the harness did not accept that run because `proxy start` printed no request summary.
+- `20261213035801-2e21ff`: review-fix re-run. Inventory succeeded. The boundary SSH session did not return, and the harness had no deadline. The private boundary capture was removed during interruption cleanup. Isolation was not demonstrated. Cleanup destroyed the owned resources.
+- `20261213051433-9a94c3`: guest probes and trusted-side checks passed, but the launcher exited nonzero because it could not remove the root-owned relay pidfile. The harness did not accept the run. Cleanup destroyed the owned resources.
 
-Accepted live run `20261213032138-b6ad60`:
+Earlier accepted live run `20261213032138-b6ad60` remains preserved. That run's public INPUT drop rule did not apply because iptables-nft rejected multiple `-i` flags.
+
+Accepted corrected live run `20261213052411-2fa6e7`:
 
 - Confined docker guest performed authorized GitHub `GET /user` through Varlock. Sanitized result: HTTP 200, login `ksteffe`, id `43043`.
 - Guest `GITHUB_TOKEN` was a Varlock placeholder.
 - Guest sudo, Docker socket, and Docker daemon access were unavailable.
 - Guest could not read known credential files, the proxy CA private key, or operator schema files.
 - Process inspection found no non-placeholder `GITHUB_TOKEN`.
-- Direct GitHub egress and GCE metadata access failed closed with proxy variables unset.
+- Guest raw TCP to a launcher-reachable GitHub address, GCE metadata, the docker gateway relay, and an unauthorized host-side service failed closed.
 - Unauthorized destination `example.com` was rejected by proxy policy.
 - Unauthorized GitHub `POST /user` returned HTTP 403.
+- Trusted-side inspect found an unprivileged guest on an internal docker network, with mounts limited to `/workspace` and `/etc/varlock/proxy-certs`.
+- Relay ingress was tightened to the forwarder egress address `172.19.0.2`, with loopback allowed for the relay's hop to the host proxy. Public-interface relay TCP was rejected. A loopback control request without a session token returned HTTP 400.
 - Proxy summary: `req=3 matched=2 blocked=2`.
+- The launcher exited after the probes, and the harness accepted the run.
 - Experiment-owned workspace and template were destroyed. Protected `gcp-dev` and `gcp-development` remained.
 
-The accepted run used a host `socat` relay bound to the docker gateway `172.17.0.1`, forwarding to the loopback Varlock proxy. That relay was required because Varlock `1.26.0` binds the host proxy to `127.0.0.1`, while the docker forwarder dials `host.docker.internal`. The accepted run also logged `iptables v1.8.9 (nf_tables): multiple -i flags not allowed`; the public INPUT drop rule therefore did not apply on that run. The relay bind address remained the docker gateway rather than the public interface.
+The accepted run used a host `socat` relay bound to the docker gateway `172.17.0.1`, forwarding to the loopback Varlock proxy. That relay was required because Varlock `1.26.0` binds the host proxy to `127.0.0.1`, while the docker forwarder dials `host.docker.internal`. The live harness bounds Coder create, SSH, and boundary waits. The remote launcher bounds Docker, guest, and watcher waits.
 
 ## Limitations
 
 - Same-host, same-user proxy operation remains insufficient isolation. The demonstrated boundary is the confined docker guest, not the workspace login user.
 - The workspace login user is trusted launcher authority, including passwordless sudo, Docker, and the host relay.
 - Varlock `1.26.0` docker sandbox on native Linux needed a launcher-owned gateway relay to the loopback proxy.
-- The accepted run's public INPUT drop rule did not apply because iptables-nft rejected multiple `-i` flags. Later launcher code splits those rules.
+- The earlier accepted run `20261213032138-b6ad60` did not apply its public INPUT drop rule because iptables-nft rejected multiple `-i` flags. The corrected live run used a dedicated relay chain and recorded the tightened rules.
+- A public-interface control request returned HTTP 000 rather than an HTTP denial. The public relay TCP connect itself was rejected.
+- The launcher still prints `Terminated` when it stops the background relay. That message did not change the accepted launcher exit status.
 - Only proxy-aware clients are covered. A client that ignores proxy or CA settings cannot use the mediation path; direct egress from this guest failed closed.
 - Response scrubbing remains defense in depth.
 - Wire injection requires a verified public-TLS upstream.

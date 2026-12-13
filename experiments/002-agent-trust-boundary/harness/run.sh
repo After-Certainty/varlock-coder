@@ -30,6 +30,14 @@ OWNED_FILE=""
 # shellcheck source=lookup.sh
 source "$HARNESS_DIR/lookup.sh"
 
+CODER_TIMEOUT_PY="${CODER_TIMEOUT_PY:-$EXP_DIR/workload/run_timeout.py}"
+CODER_TIMEOUT_SEC="${CODER_TIMEOUT_SEC:-180}"
+CREATE_TIMEOUT_SEC="${CREATE_TIMEOUT_SEC:-900}"
+SSH_TIMEOUT_SEC="${SSH_TIMEOUT_SEC:-300}"
+BOUNDARY_TIMEOUT_SEC="${BOUNDARY_TIMEOUT_SEC:-900}"
+CLEANUP_TIMEOUT_SEC="${CLEANUP_TIMEOUT_SEC:-300}"
+export CODER_TIMEOUT_PY CODER_TIMEOUT_SEC CLEANUP_TIMEOUT_SEC
+
 say() { printf 'v2-harness: %s\n' "$*"; }
 die() { printf 'v2-harness: ERROR: %s\n' "$*" >&2; exit 1; }
 
@@ -187,7 +195,7 @@ github_preflight() {
   } >"$hdr"
   chmod 600 "$hdr" "$body"
   # --disable must be first so ambient curlrc cannot redirect or weaken the check.
-  code="$("$CURL_BIN" --disable --silent --show-error --output "$body" --write-out '%{http_code}' \
+  code="$("$CURL_BIN" --disable --silent --show-error --max-time 20 --output "$body" --write-out '%{http_code}' \
     --header @"$hdr" https://api.github.com/user || true)"
   rm -f "$hdr" "$body"
   [[ "$code" == "200" ]] || die "disposable GitHub token failed GitHub /user with HTTP ${code}"
@@ -254,8 +262,9 @@ require_cmd rsync
 require_cmd tar
 [[ -f "$LOOKUP_PY" ]] || die "lookup helper missing: $LOOKUP_PY"
 [[ -f "$SCAN_PY" ]] || die "secret scanner missing: $SCAN_PY"
+[[ -f "$CODER_TIMEOUT_PY" ]] || die "timeout helper missing: $CODER_TIMEOUT_PY"
 
-who="$("$CODER_BIN" whoami 2>&1)" || die "coder whoami failed; authenticate first"
+who="$(coder_timed "$CODER_TIMEOUT_SEC" "coder whoami" whoami 2>&1)" || die "coder whoami failed; authenticate first"
 printf '%s\n' "$who" | grep -qi 'authenticated' || die "coder does not appear authenticated"
 identity="$(coder_identity)" || die "coder whoami JSON identity is unavailable"
 OWNER_USER_ID="$(printf '%s' "$identity" | cut -f1)"
@@ -315,7 +324,7 @@ enable_public_ip: "${ENABLE_PUBLIC_IP}"
 EOF
 
 say "creating isolated template $TEMPLATE_NAME"
-if ! "$CODER_BIN" templates create "$TEMPLATE_NAME" \
+if ! coder_timed "$CREATE_TIMEOUT_SEC" "template create" templates create "$TEMPLATE_NAME" \
   --directory "$STAGE_DIR" \
   --variables-file "$vars_file" \
   --default-ttl 2h \
@@ -340,7 +349,7 @@ owned_set TEMPLATE_CREATED 1
 TEMPLATE_ID="$LOOKUP_ID"
 
 say "creating isolated workspace $WS_NAME"
-if ! "$CODER_BIN" create "$WS_NAME" \
+if ! coder_timed "$CREATE_TIMEOUT_SEC" "workspace create" create "$WS_NAME" \
   --template "$TEMPLATE_NAME" \
   --use-parameter-defaults \
   --parameter "gcp_region=us-central1-a" \
@@ -369,7 +378,7 @@ owned_set WORKSPACE_CREATED 1
 
 say "waiting for workspace agent and pinned Varlock"
 install_wait_log="$RUN_DIR/install-wait.raw"
-if ! capture_to "$install_wait_log" "$CODER_BIN" ssh "$WS_NAME" -- true; then
+if ! capture_to "$install_wait_log" coder_timed "$SSH_TIMEOUT_SEC" "workspace ssh" ssh "$WS_NAME" -- true; then
   publish_log "$install_wait_log"
   rm -f "$install_wait_log"
   die "workspace agent did not become reachable"
@@ -378,9 +387,9 @@ publish_log "$install_wait_log"
 rm -f "$install_wait_log"
 
 remote_dir="/tmp/varlock-coder-v2-$RUN_ID"
-"$CODER_BIN" ssh "$WS_NAME" -- "mkdir -p '$remote_dir'"
+coder_timed "$SSH_TIMEOUT_SEC" "workspace mkdir" ssh "$WS_NAME" -- "mkdir -p '$remote_dir'"
 tar -C "$EXP_DIR" -cf - .env.schema workload \
-  | "$CODER_BIN" ssh "$WS_NAME" -- "tar -C '$remote_dir' -xf - && chmod +x '$remote_dir'/workload/*.sh"
+  | coder_timed "$SSH_TIMEOUT_SEC" "workspace upload" ssh "$WS_NAME" -- "tar -C '$remote_dir' -xf - && chmod +x '$remote_dir'/workload/*.sh '$remote_dir'/workload/*.py"
 
 install_log="$RUN_DIR/template-exercise.log"
 install_raw="$RUN_DIR/template-exercise.raw"
@@ -389,7 +398,7 @@ set +e
 {
   echo "host=$(hostname)"
   echo "coder_workspace_name=${CODER_WORKSPACE_NAME:-unset}"
-  "$CODER_BIN" ssh "$WS_NAME" -- "bash -s -- '$remote_dir'" <<'REMOTE'
+  coder_timed "$SSH_TIMEOUT_SEC" "workspace inventory" ssh "$WS_NAME" -- "bash -s -- '$remote_dir'" <<'REMOTE'
 set -euo pipefail
 cd "$1"
 echo "os=$(. /etc/os-release && printf '%s %s' "$NAME" "$VERSION_ID")"
@@ -430,7 +439,7 @@ varlock proxy rules
 echo "proxy-rules-end"
 bash workload/run-boundary.sh "$PWD"
 REMOTE
-  } | "$CODER_BIN" ssh "$WS_NAME" -- "bash -s -- '$remote_dir'" >"$boundary_raw" 2>&1
+  } | coder_timed "$BOUNDARY_TIMEOUT_SEC" "boundary exercise" ssh "$WS_NAME" -- "bash -s -- '$remote_dir'" >"$boundary_raw" 2>&1
   boundary_rc=${PIPESTATUS[1]}
   set -e
   chmod 600 "$boundary_raw" || true
@@ -443,12 +452,22 @@ fi
 
 if [[ -n "${VARLOCK_V2_GITHUB_TOKEN:-}" ]]; then
   if [[ "$boundary_rc" -eq 0 ]] \
+    && grep -q 'selected=docker' "$RUN_DIR/boundary-exercise.log" \
+    && grep -q 'boundary=docker' "$RUN_DIR/boundary-exercise.log" \
+    && grep -q 'docker_mediation=passed' "$RUN_DIR/boundary-exercise.log" \
+    && grep -q 'relay_listener=verified' "$RUN_DIR/boundary-exercise.log" \
+    && grep -q 'docker_inspect_guest=passed' "$RUN_DIR/boundary-exercise.log" \
+    && grep -q 'outside_relay_tcp=rejected' "$RUN_DIR/boundary-exercise.log" \
+    && grep -q 'unauthorized_control=rejected' "$RUN_DIR/boundary-exercise.log" \
+    && grep -q 'relay_source=forwarder' "$RUN_DIR/boundary-exercise.log" \
+    && grep -q 'guest raw TCP to a known reachable GitHub address failed closed' "$RUN_DIR/boundary-exercise.log" \
+    && grep -q 'guest raw TCP to the docker gateway relay failed closed' "$RUN_DIR/boundary-exercise.log" \
+    && grep -q 'guest raw TCP to an unauthorized host-side service failed closed' "$RUN_DIR/boundary-exercise.log" \
     && grep -q 'github-user: HTTP 200' "$RUN_DIR/boundary-exercise.log" \
     && grep -q 'guest-boundary: PASSED' "$RUN_DIR/boundary-exercise.log" \
-    && {
-      grep -Eq 'Proxy session .* summary: req=[1-9][0-9]* matched=[1-9][0-9]* blocked=[1-9][0-9]*' "$RUN_DIR/boundary-exercise.log" \
-      || grep -Eq 'proxy-audit: matched=[1-9][0-9]* blocked=[1-9][0-9]*' "$RUN_DIR/boundary-exercise.log"
-    }; then
+    && grep -Eq 'Proxy session .* summary: req=[1-9][0-9]* matched=[1-9][0-9]* blocked=[1-9][0-9]*' "$RUN_DIR/boundary-exercise.log" \
+    && ! grep -q 'selected=uid-iptables' "$RUN_DIR/boundary-exercise.log" \
+    && ! grep -q 'proxy-audit:' "$RUN_DIR/boundary-exercise.log"; then
     BOUNDARY_RAN=1
   fi
 fi

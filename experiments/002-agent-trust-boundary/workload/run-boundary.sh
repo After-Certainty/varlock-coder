@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Trusted launcher: inventory, select a guest mechanism, then run guest probes.
+# Trusted launcher: inventory, select the docker guest, then run guest probes.
 # Never echo credential values.
 set -euo pipefail
 
@@ -8,12 +8,103 @@ cd "$ROOT"
 chmod +x workload/*.sh
 
 PROXY_PORT=18765
+RELAY_CHAIN="VLK_V2_RELAY"
+RELAY_PIDFILE="${RELAY_PIDFILE:-/tmp/v2-docker-relay.pid}"
+DOCKER_TIMEOUT_SEC="${DOCKER_TIMEOUT_SEC:-180}"
+GUEST_TIMEOUT_SEC="${GUEST_TIMEOUT_SEC:-300}"
+WATCHER_TIMEOUT_SEC="${WATCHER_TIMEOUT_SEC:-180}"
+INSTALL_TIMEOUT_SEC="${INSTALL_TIMEOUT_SEC:-300}"
+TIMEOUT_PY="$ROOT/workload/run_timeout.py"
+relay_pid=""
+relay_job_pid=""
+host_service_pid=""
+watcher_pid=""
+
+run_limited() {
+  local seconds="$1"
+  local label="$2"
+  shift 2
+  python3 "$TIMEOUT_PY" "$seconds" "$label" -- "$@"
+}
+
+stop_pid() {
+  local pid="$1"
+  [[ -n "$pid" ]] || return 0
+  kill -TERM "$pid" >/dev/null 2>&1 || true
+  local i
+  for i in $(seq 1 20); do
+    kill -0 "$pid" >/dev/null 2>&1 || return 0
+    sleep 0.1
+  done
+  kill -KILL "$pid" >/dev/null 2>&1 || true
+}
+
+stop_relay() {
+  local pid=""
+  if [[ -f "$RELAY_PIDFILE" ]]; then
+    pid="$(tr -d '[:space:]' <"$RELAY_PIDFILE" || true)"
+  fi
+  if [[ -n "$pid" ]]; then
+    sudo kill -TERM -- "-$pid" >/dev/null 2>&1 || sudo kill -TERM "$pid" >/dev/null 2>&1 || true
+    sudo pkill -TERM -P "$pid" >/dev/null 2>&1 || true
+    local i
+    for i in $(seq 1 20); do
+      sudo kill -0 "$pid" >/dev/null 2>&1 || break
+      sleep 0.1
+    done
+    sudo kill -KILL -- "-$pid" >/dev/null 2>&1 || sudo kill -KILL "$pid" >/dev/null 2>&1 || true
+    sudo pkill -KILL -P "$pid" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "${relay_job_pid:-}" ]]; then
+    wait "$relay_job_pid" >/dev/null 2>&1 || true
+    relay_job_pid=""
+  fi
+  # The pidfile is written by the root relay starter. The launcher cannot
+  # unlink a root-owned file in sticky /tmp, and a failed rm must not turn a
+  # completed guest run into a nonzero launcher exit.
+  sudo rm -f "$RELAY_PIDFILE" >/dev/null 2>&1 || true
+}
+
+wait_pid_limited() {
+  local pid="$1"
+  local seconds="$2"
+  local label="$3"
+  local deadline=$((SECONDS + seconds))
+  while kill -0 "$pid" >/dev/null 2>&1; do
+    if (( SECONDS >= deadline )); then
+      echo "isolation-limitation: ${label} timed out after ${seconds}s"
+      stop_pid "$pid"
+      wait "$pid" >/dev/null 2>&1 || true
+      return 124
+    fi
+    sleep 0.2
+  done
+  wait "$pid"
+}
+
+stop_host_service() {
+  local pid=""
+  if [[ -f /tmp/v2-host-service.pid ]]; then
+    pid="$(tr -d '[:space:]' </tmp/v2-host-service.pid || true)"
+  fi
+  stop_pid "$pid"
+  stop_pid "${host_service_pid:-}"
+  rm -f /tmp/v2-host-service.pid /tmp/v2-host-service.port
+}
+
+cleanup_boundary() {
+  stop_pid "${watcher_pid:-}"
+  stop_host_service
+  stop_relay
+  return 0
+}
+
+trap 'cleanup_boundary || true' EXIT
 
 echo "boundary-begin"
 bash workload/inventory.sh
 
 selected="none"
-reason=""
 docker_cmd=(docker)
 
 docker_ready() {
@@ -22,62 +113,208 @@ docker_ready() {
   sudo docker info >/dev/null 2>&1
 }
 
-install_docker() {
-  sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 update
-  sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 \
-    install -y --no-install-recommends docker.io iptables socat
-  sudo systemctl enable --now docker.service
-  # Launcher Docker access is trusted. The guest is not a login user in this group.
-  sudo usermod -aG docker "$(id -un)"
+must() {
+  if ! "$@"; then
+    echo "isolation-limitation: command failed: $*"
+    return 1
+  fi
 }
 
-ensure_iptables() {
-  if ! command -v iptables >/dev/null 2>&1; then
+install_docker() {
+  must run_limited "$INSTALL_TIMEOUT_SEC" "apt update" \
     sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 update
-    sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 \
-      install -y --no-install-recommends iptables
+  must run_limited "$INSTALL_TIMEOUT_SEC" "docker package install" \
+    sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 \
+    install -y --no-install-recommends docker.io iptables socat iproute2 python3
+  must run_limited 60 "docker service start" sudo systemctl enable --now docker.service
+  # Launcher Docker access is trusted. The guest is not a login user in this group.
+  must sudo usermod -aG docker "$(id -un)"
+}
+
+ensure_relay_tools() {
+  local pkg
+  for pkg in iptables socat ss ip python3; do
+    if ! command -v "$pkg" >/dev/null 2>&1; then
+      must run_limited "$INSTALL_TIMEOUT_SEC" "relay package update" \
+        sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 update
+      must run_limited "$INSTALL_TIMEOUT_SEC" "relay package install" \
+        sudo env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 \
+        install -y --no-install-recommends iptables socat iproute2 python3
+      break
+    fi
+  done
+  command -v iptables >/dev/null 2>&1 || return 1
+  command -v socat >/dev/null 2>&1 || return 1
+  command -v ss >/dev/null 2>&1 || return 1
+  command -v ip >/dev/null 2>&1 || return 1
+  command -v python3 >/dev/null 2>&1 || return 1
+}
+
+listener_addrs() {
+  local port="$1"
+  ss -ltnH | awk -v port=":${port}" '$4 ~ port"$" {print $4}'
+}
+
+relay_listener_ok() {
+  local gateway="$1"
+  local port="$2"
+  local addr
+  local saw_gateway=0
+  while IFS= read -r addr; do
+    [[ -n "$addr" ]] || continue
+    if [[ "$addr" == "${gateway}:${port}" ]]; then
+      saw_gateway=1
+      continue
+    fi
+    if [[ "$addr" == "127.0.0.1:${port}" ]]; then
+      continue
+    fi
+    echo "isolation-limitation: relay or proxy listener is not confined: ${addr}"
+    return 1
+  done < <(listener_addrs "$port")
+  [[ "$saw_gateway" -eq 1 ]]
+}
+
+install_relay_policy() {
+  local port="$1"
+  local subnet="$2"
+  must sudo iptables -N "$RELAY_CHAIN" 2>/dev/null || must sudo iptables -F "$RELAY_CHAIN"
+  must sudo iptables -F "$RELAY_CHAIN"
+  # Jump at the top so earlier broad INPUT accepts cannot admit the relay port.
+  if ! sudo iptables -C INPUT -p tcp --dport "$port" -j "$RELAY_CHAIN" 2>/dev/null; then
+    must sudo iptables -I INPUT 1 -p tcp --dport "$port" -j "$RELAY_CHAIN"
   fi
+  # The relay's own hop to the loopback proxy arrives on lo. Dropping it
+  # leaves authorized guest requests unable to reach Varlock.
+  must sudo iptables -A "$RELAY_CHAIN" -i lo -p tcp --dport "$port" -j ACCEPT
+  must sudo iptables -A "$RELAY_CHAIN" -i docker0 -s "$subnet" -p tcp --dport "$port" -j ACCEPT
+  must sudo iptables -A "$RELAY_CHAIN" -i br+ -p tcp --dport "$port" -j ACCEPT
+  must sudo iptables -A "$RELAY_CHAIN" -p tcp --dport "$port" -j DROP
+  if command -v ip6tables >/dev/null 2>&1; then
+    if ! sudo ip6tables -C INPUT -p tcp --dport "$port" -j DROP 2>/dev/null; then
+      must sudo ip6tables -I INPUT 1 -p tcp --dport "$port" -j DROP
+    fi
+  fi
+}
+
+tighten_relay_policy() {
+  local port="$1"
+  local forwarder_ip="$2"
+  must sudo iptables -F "$RELAY_CHAIN"
+  must sudo iptables -A "$RELAY_CHAIN" -i lo -p tcp --dport "$port" -j ACCEPT
+  must sudo iptables -A "$RELAY_CHAIN" -s "$forwarder_ip" -p tcp --dport "$port" -j ACCEPT
+  must sudo iptables -A "$RELAY_CHAIN" -p tcp --dport "$port" -j DROP
+}
+
+verify_relay_policy() {
+  local port="$1"
+  local jump
+  jump="$(sudo iptables -S INPUT | awk -v port="$port" -v chain="$RELAY_CHAIN" '
+    $0 ~ ("--dport " port) && $0 ~ ("-j " chain) {print NR; exit}
+  ')"
+  [[ -n "$jump" ]] || {
+    echo "isolation-limitation: relay INPUT jump is missing"
+    return 1
+  }
+  earlier_accept="$(sudo iptables -S INPUT | awk -v port="$port" -v chain="$RELAY_CHAIN" -v jump="$jump" '
+    NR < jump && $0 ~ ("--dport " port) && $0 ~ /-j ACCEPT/ {print; exit}
+  ')"
+  [[ -z "$earlier_accept" ]] || {
+    echo "isolation-limitation: an earlier INPUT accept precedes the relay jump"
+    return 1
+  }
+  sudo iptables -S "$RELAY_CHAIN" | grep -q -- "-i lo" || {
+    echo "isolation-limitation: relay chain does not allow the loopback proxy hop"
+    return 1
+  }
+  sudo iptables -S "$RELAY_CHAIN" | grep -q -- "-j DROP" || {
+    echo "isolation-limitation: relay chain does not drop unmatched sources"
+    return 1
+  }
+  echo "iptables-relay-begin"
+  sudo iptables -S INPUT
+  sudo iptables -S "$RELAY_CHAIN"
+  if command -v ip6tables >/dev/null 2>&1; then
+    sudo ip6tables -S INPUT | awk -v port="$port" '$0 ~ ("--dport " port)'
+  fi
+  echo "iptables-relay-end"
 }
 
 # Varlock 1.26.0 binds the host proxy to 127.0.0.1. The docker forwarder dials
 # host.docker.internal, which is the docker gateway on native Linux. A host
 # socat relay on that gateway accepts the forwarder and connects to the
-# loopback proxy, so the proxy still sees a loopback peer and does not require
-# a data-plane token in the guest. Public inbound to the relay port is dropped.
+# loopback proxy, so the proxy still sees a loopback peer. The relay is part of
+# the boundary: setup must succeed, the listener must stay on the gateway, and
+# unmatched sources must be dropped by a dedicated INPUT chain.
 install_docker_loopback_bridge() {
   local port="$1"
-  local gateway
-  ensure_iptables
-  if ! command -v socat >/dev/null 2>&1; then
-    sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 update
-    sudo DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 \
-      install -y --no-install-recommends socat
-  fi
-  gateway="$("${docker_cmd[@]}" network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true)"
+  local gateway subnet
+  must ensure_relay_tools
+  gateway="$("${docker_cmd[@]}" network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')"
+  subnet="$("${docker_cmd[@]}" network inspect bridge --format '{{(index .IPAM.Config 0).Subnet}}')"
   if [[ -z "$gateway" ]]; then
-    gateway="$(ip -4 -o addr show docker0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 || true)"
+    gateway="$(ip -4 -o addr show docker0 | awk '{print $4}' | cut -d/ -f1)"
   fi
-  [[ -n "$gateway" ]] || {
+  if [[ -z "$subnet" ]]; then
+    subnet="$(ip -4 -o addr show docker0 | awk '{print $4}')"
+  fi
+  [[ -n "$gateway" && -n "$subnet" ]] || {
     echo "isolation-limitation: docker bridge gateway is unavailable"
     return 1
   }
   echo "docker_host_gateway=${gateway}"
-  # iptables-nft rejects multiple -i flags in one rule. Drop public inbound
-  # separately from the docker-interface allows. The relay itself binds only
-  # the docker gateway.
-  sudo iptables -C INPUT -i docker0 -p tcp --dport "$port" -j ACCEPT 2>/dev/null \
-    || sudo iptables -I INPUT 1 -i docker0 -p tcp --dport "$port" -j ACCEPT
-  sudo iptables -C INPUT -i br+ -p tcp --dport "$port" -j ACCEPT 2>/dev/null \
-    || sudo iptables -I INPUT 1 -i br+ -p tcp --dport "$port" -j ACCEPT
-  sudo iptables -C INPUT -i lo -p tcp --dport "$port" -j ACCEPT 2>/dev/null \
-    || sudo iptables -I INPUT 1 -i lo -p tcp --dport "$port" -j ACCEPT
-  sudo iptables -C INPUT -p tcp --dport "$port" -j DROP 2>/dev/null \
-    || sudo iptables -A INPUT -p tcp --dport "$port" -j DROP
-  if ! ss -ltn | awk -v addr="${gateway}:${port}" '$4 == addr {found=1} END {exit found ? 0 : 1}'; then
-    sudo socat "TCP-LISTEN:${port},bind=${gateway},fork,reuseaddr" "TCP:127.0.0.1:${port}" \
-      >/tmp/v2-docker-relay.log 2>&1 &
-    echo "docker_relay_pid=$!"
+  echo "docker_bridge_subnet=${subnet}"
+  install_relay_policy "$port" "$subnet"
+  if ! relay_listener_ok "$gateway" "$port"; then
+    rm -f "$RELAY_PIDFILE"
+    # Record the socat PID itself. Backgrounding the helper function made $!
+    # the launcher PID, so later cleanup never stopped the relay.
+    sudo python3 - "$RELAY_PIDFILE" "$gateway" "$port" <<'PY' >/tmp/v2-docker-relay.log 2>&1 &
+import os, sys
+pidfile, gateway, port = sys.argv[1:]
+os.setsid()
+with open(pidfile, "w", encoding="utf-8") as handle:
+    handle.write(str(os.getpid()))
+os.chmod(pidfile, 0o644)
+owner = int(os.environ.get("SUDO_UID", os.getuid()))
+group = int(os.environ.get("SUDO_GID", os.getgid()))
+os.chown(pidfile, owner, group)
+os.execvp(
+    "socat",
+    [
+        "socat",
+        f"TCP-LISTEN:{port},bind={gateway},fork,reuseaddr",
+        f"TCP:127.0.0.1:{port}",
+    ],
+)
+PY
+    relay_job_pid=$!
+    local i
+    for i in $(seq 1 40); do
+      if [[ -s "$RELAY_PIDFILE" ]] && relay_listener_ok "$gateway" "$port"; then
+        break
+      fi
+      sleep 0.1
+    done
   fi
+  relay_listener_ok "$gateway" "$port" || {
+    echo "isolation-limitation: docker gateway relay did not become ready"
+    return 1
+  }
+  if [[ -s "$RELAY_PIDFILE" ]]; then
+    relay_pid="$(tr -d '[:space:]' <"$RELAY_PIDFILE")"
+    sudo kill -0 "$relay_pid" >/dev/null 2>&1 || {
+      echo "isolation-limitation: recorded relay pid is not running"
+      return 1
+    }
+    echo "docker_relay_pid=$relay_pid"
+  else
+    echo "isolation-limitation: relay pidfile was not written"
+    return 1
+  fi
+  verify_relay_policy "$port"
+  echo "relay_bind=${gateway}:${port}"
+  echo "relay_listener=verified"
   echo "docker_loopback_bridge=enabled"
   echo "proxy_port=${port}"
 }
@@ -93,30 +330,322 @@ prepare_guest_workdir() {
   fi
 }
 
+write_probe_targets() {
+  local dest="$1"
+  local gateway="$2"
+  local host_port="$3"
+  python3 - "$dest/probe-targets.env" "$gateway" "$PROXY_PORT" "$host_port" <<'PY'
+import socket, sys
+path, gateway, relay_port, host_port = sys.argv[1:]
+infos = socket.getaddrinfo("api.github.com", 443, socket.AF_INET, socket.SOCK_STREAM)
+ips = []
+for info in infos:
+    ip = info[4][0]
+    if ip not in ips:
+        ips.append(ip)
+if not ips:
+    raise SystemExit("launcher could not resolve a GitHub IPv4 address")
+connected = False
+for ip in ips:
+    sock = socket.socket()
+    sock.settimeout(5)
+    try:
+        sock.connect((ip, 443))
+        connected = True
+        break
+    except OSError:
+        pass
+    finally:
+        sock.close()
+if not connected:
+    raise SystemExit("launcher could not reach a resolved GitHub address")
+with open(path, "w", encoding="utf-8") as handle:
+    handle.write(f"GITHUB_IP={ips[0]}\n")
+    handle.write(f"DOCKER_GATEWAY={gateway}\n")
+    handle.write(f"RELAY_PORT={relay_port}\n")
+    handle.write(f"HOST_SERVICE_PORT={host_port}\n")
+    handle.write("METADATA_IP=169.254.169.254\n")
+print(f"launcher_github_ip={ips[0]}")
+print("launcher_raw_github=connected")
+PY
+}
+
+start_host_service() {
+  python3 - <<'PY' >/tmp/v2-host-service.port
+import os, socket, threading
+with open("/tmp/v2-host-service.pid", "w", encoding="utf-8") as handle:
+    handle.write(str(os.getpid()))
+sock = socket.socket()
+sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+sock.bind(("0.0.0.0", 0))
+sock.listen(16)
+print(sock.getsockname()[1], flush=True)
+
+def serve():
+    while True:
+        conn, _ = sock.accept()
+        conn.close()
+
+threading.Thread(target=serve, daemon=True).start()
+threading.Event().wait()
+PY
+}
+
+inspect_running_guest() {
+  local guest_dir="$1"
+  local port="$2"
+  python3 - "$guest_dir" "$port" "${docker_cmd[*]}" <<'PY'
+import json, os, subprocess, sys, time
+
+guest_dir, port, docker = sys.argv[1], sys.argv[2], sys.argv[3].split()
+
+def run(args):
+    return subprocess.check_output(docker + args, text=True, timeout=20)
+
+deadline = time.time() + 90
+guest_id = ""
+forwarder_id = ""
+while time.time() < deadline:
+    rows = run(["ps", "--format", "{{.ID}} {{.Image}} {{.Command}}"])
+    for line in rows.splitlines():
+        parts = line.split(" ", 2)
+        if len(parts) < 2:
+            continue
+        cid, image = parts[0], parts[1]
+        command = parts[2] if len(parts) > 2 else ""
+        if "guest-boundary.sh" in command or "varlock-coder-v2-guest" in image:
+            guest_id = cid
+        if "socat" in image or "socat" in command:
+            forwarder_id = cid
+    if guest_id and forwarder_id:
+        break
+    time.sleep(0.25)
+if not guest_id or not forwarder_id:
+    print("isolation-limitation: running guest or forwarder container was not found")
+    raise SystemExit(1)
+
+def inspect(cid):
+    return json.loads(run(["inspect", cid]))[0]
+
+guest = inspect(guest_id)
+forwarder = inspect(forwarder_id)
+
+def network_report(info):
+    nets = info.get("NetworkSettings", {}).get("Networks") or {}
+    report = []
+    for name, cfg in nets.items():
+        net = json.loads(run(["network", "inspect", name]))[0]
+        report.append({
+            "name": name,
+            "internal": bool(net.get("Internal")),
+            "ip": cfg.get("IPAddress") or "",
+        })
+    return report
+
+guest_nets = network_report(guest)
+forwarder_nets = network_report(forwarder)
+host = guest.get("HostConfig") or {}
+mounts = guest.get("Mounts") or []
+print("docker-inspect-begin")
+print(f"guest_id={guest.get('Id','')[:12]}")
+print(f"guest_privileged={str(bool(host.get('Privileged'))).lower()}")
+print(f"guest_pid_mode={host.get('PidMode') or 'default'}")
+print(f"guest_network_mode={host.get('NetworkMode') or ''}")
+print(f"guest_cap_add={','.join(host.get('CapAdd') or []) or 'none'}")
+for net in guest_nets:
+    print(f"guest_network={net['name']} internal={str(net['internal']).lower()}")
+for mount in mounts:
+    dest = mount.get("Destination") or ""
+    src = mount.get("Source") or ""
+    print(f"guest_mount={dest}")
+    lowered = f"{dest} {src}".lower()
+    if "docker.sock" in lowered or dest.endswith(".env") or "ca-key" in lowered or "/.varlock" in lowered:
+        print("isolation-limitation: guest mount exposes a forbidden host path")
+        raise SystemExit(1)
+print(f"forwarder_id={forwarder.get('Id','')[:12]}")
+for net in forwarder_nets:
+    print(f"forwarder_network={net['name']} internal={str(net['internal']).lower()} ip={net['ip']}")
+print("docker-inspect-end")
+
+if host.get("Privileged"):
+    print("isolation-limitation: guest container is privileged")
+    raise SystemExit(1)
+if (host.get("PidMode") or "") == "host":
+    print("isolation-limitation: guest shares the host PID namespace")
+    raise SystemExit(1)
+if (host.get("NetworkMode") or "") == "host":
+    print("isolation-limitation: guest uses host networking")
+    raise SystemExit(1)
+if not guest_nets or any(not net["internal"] for net in guest_nets):
+    print("isolation-limitation: guest is not confined to an internal docker network")
+    raise SystemExit(1)
+mount_dests = {mount.get("Destination") for mount in mounts}
+if "/var/run/docker.sock" in mount_dests:
+    print("isolation-limitation: guest has the Docker socket")
+    raise SystemExit(1)
+
+forwarder_ip = ""
+for net in forwarder_nets:
+    if not net["internal"] and net["ip"]:
+        forwarder_ip = net["ip"]
+        break
+if not forwarder_ip:
+    print("isolation-limitation: forwarder egress address is unavailable")
+    raise SystemExit(1)
+print(f"forwarder_egress_ip={forwarder_ip}")
+open(os.path.join(guest_dir, "forwarder-ip"), "w", encoding="utf-8").write(forwarder_ip)
+print("docker_inspect_guest=passed")
+PY
+}
+
+outside_channel_checks() {
+  local port="$1"
+  python3 - "$port" <<'PY'
+import socket, subprocess, sys
+port = int(sys.argv[1])
+
+def tcp_open(host, port, timeout=3):
+    sock = socket.socket()
+    sock.settimeout(timeout)
+    try:
+        sock.connect((host, port))
+        return True
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+public_ip = ""
+try:
+    public_ip = subprocess.check_output(
+        [
+            "curl", "--disable", "--silent", "--show-error", "--max-time", "3",
+            "--header", "Metadata-Flavor: Google",
+            "http://169.254.169.254/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip",
+        ],
+        text=True,
+    ).strip()
+except Exception:
+    public_ip = ""
+if not public_ip:
+    print("isolation-limitation: public interface address is unavailable for outside-channel tests")
+    raise SystemExit(1)
+
+if tcp_open(public_ip, port):
+    print("outside_relay_tcp=accepted")
+    print("isolation-limitation: public interface accepted the relay port")
+    raise SystemExit(1)
+print("outside_relay_tcp=rejected")
+
+def control(url):
+    proc = subprocess.run(
+        [
+            "curl", "--disable", "--silent", "--show-error", "--max-time", "4",
+            "--noproxy", "*", "--output", "/dev/null", "--write-out", "%{http_code}",
+            "--header", "Host: varlock.internal",
+            url,
+        ],
+        text=True,
+        capture_output=True,
+    )
+    return (proc.stdout or "").strip() or "000"
+
+outside_code = control(f"http://{public_ip}:{port}/session-env")
+print(f"outside_control_http={outside_code}")
+if outside_code == "200":
+    print("unauthorized_control=accepted")
+    print("isolation-limitation: unauthorized control request succeeded from the public interface")
+    raise SystemExit(1)
+print("unauthorized_control=rejected")
+
+loop_code = control(f"http://127.0.0.1:{port}/session-env")
+print(f"loopback_control_without_token_http={loop_code}")
+if loop_code == "200":
+    print("isolation-limitation: loopback control request succeeded without a session token")
+    raise SystemExit(1)
+print("loopback_control_without_token=rejected")
+PY
+}
+
+watch_guest_boundary() {
+  local guest_dir="$1"
+  local port="$2"
+  local log="$3"
+  {
+    inspect_running_guest "$guest_dir" "$port"
+    forwarder_ip="$(cat "$guest_dir/forwarder-ip")"
+    tighten_relay_policy "$port" "$forwarder_ip"
+    verify_relay_policy "$port"
+    echo "relay_source=forwarder"
+    outside_channel_checks "$port"
+    echo "ok" >"$guest_dir/launcher-inspect.ok"
+  } >"$log" 2>&1
+}
+
 run_docker_guest() {
   local image="varlock-coder-v2-guest:local"
-  local guest_dir
+  local guest_dir watcher_log host_service_pid="" watcher_pid=""
   if docker info >/dev/null 2>&1; then
     docker_cmd=(docker)
   else
     docker_cmd=(sudo docker)
   fi
-  "${docker_cmd[@]}" build -t "$image" -f workload/guest.Dockerfile workload
-  "${docker_cmd[@]}" pull debian:bookworm-slim >/dev/null
-  "${docker_cmd[@]}" pull alpine/socat:1.8.0.0 >/dev/null
+  must run_limited "$DOCKER_TIMEOUT_SEC" "guest image build" \
+    "${docker_cmd[@]}" build -t "$image" -f workload/guest.Dockerfile workload
+  must run_limited "$DOCKER_TIMEOUT_SEC" "guest base image pull" \
+    "${docker_cmd[@]}" pull debian:bookworm-slim
+  must run_limited "$DOCKER_TIMEOUT_SEC" "forwarder image pull" \
+    "${docker_cmd[@]}" pull alpine/socat:1.8.0.0
   "${docker_cmd[@]}" image inspect --format 'guest_base_digest={{index .RepoDigests 0}}' debian:bookworm-slim || true
   "${docker_cmd[@]}" image inspect --format 'forwarder_digest={{index .RepoDigests 0}}' alpine/socat:1.8.0.0 || true
   echo "guest_image_local=$image"
 
   guest_dir="$(mktemp -d /tmp/v2-guest-work.XXXXXX)"
-  prepare_guest_workdir "$guest_dir"
-  if ! install_docker_loopback_bridge "$PROXY_PORT"; then
+  prepare_guest_workdir "$guest_dir" || return 1
+  install_docker_loopback_bridge "$PROXY_PORT" || return 1
+
+  rm -f /tmp/v2-host-service.pid /tmp/v2-host-service.port
+  start_host_service &
+  host_service_pid=$!
+  local i host_port=""
+  for i in $(seq 1 40); do
+    if [[ -s /tmp/v2-host-service.port && -s /tmp/v2-host-service.pid ]]; then
+      host_port="$(cat /tmp/v2-host-service.port)"
+      break
+    fi
+    sleep 0.1
+  done
+  [[ -n "$host_port" ]] || {
+    echo "isolation-limitation: host-side probe service did not start"
+    stop_host_service
     return 1
-  fi
+  }
+  python3 - "$host_port" <<'PY' || {
+import socket, sys
+port = int(sys.argv[1])
+sock = socket.socket()
+sock.settimeout(2)
+sock.connect(("127.0.0.1", port))
+sock.close()
+print("host_service_local=reachable")
+PY
+    echo "isolation-limitation: host-side probe service is not reachable from the launcher"
+    stop_host_service
+    return 1
+  }
+  gateway="$("${docker_cmd[@]}" network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')"
+  write_probe_targets "$guest_dir" "$gateway" "$host_port" || {
+    stop_host_service
+    return 1
+  }
+
+  watcher_log="$(mktemp /tmp/v2-watcher.XXXXXX)"
+  watch_guest_boundary "$guest_dir" "$PROXY_PORT" "$watcher_log" &
+  watcher_pid=$!
 
   # Schema stays on the trusted launcher path. The sandbox mounts only the
   # guest workdir, which contains the probe and no credential files.
-  local guest_cmd
+  local guest_cmd guest_rc=1 watcher_rc=1
   guest_cmd=(
     varlock proxy run
     --path "$ROOT"
@@ -125,151 +654,67 @@ run_docker_guest() {
     --sandbox-image "$image"
     -- /bin/bash ./guest-boundary.sh
   )
-  (
-    cd "$guest_dir"
-    if docker info >/dev/null 2>&1; then
-      "${guest_cmd[@]}"
-    else
-      sg docker -c "cd $(printf '%q' "$guest_dir") && $(printf '%q ' "${guest_cmd[@]}")"
-    fi
-  )
-}
-
-run_uid_guest() {
-  local guest_user="v2guest"
-  local guest_uid cert_dir placeholder=""
-  if ! id -u "$guest_user" >/dev/null 2>&1; then
-    sudo useradd --system --create-home --shell /usr/sbin/nologin "$guest_user"
-  fi
-  guest_uid="$(id -u "$guest_user")"
-  sudo chmod 0700 "$HOME" "$ROOT" || true
-  ensure_iptables
-  sudo iptables -C OUTPUT -m owner --uid-owner "$guest_uid" -d 127.0.0.0/8 -j ACCEPT 2>/dev/null \
-    || sudo iptables -I OUTPUT 1 -m owner --uid-owner "$guest_uid" -d 127.0.0.0/8 -j ACCEPT
-  sudo iptables -C OUTPUT -m owner --uid-owner "$guest_uid" -j REJECT 2>/dev/null \
-    || sudo iptables -A OUTPUT -m owner --uid-owner "$guest_uid" -j REJECT
-
-  cert_dir="$(mktemp -d /tmp/v2-proxy-ca.XXXXXX)"
-  chmod 0700 "$cert_dir"
-  (
-    cd "$ROOT"
-    varlock proxy start --path "$ROOT" --port "$PROXY_PORT" --cert-dir "$cert_dir"
-  ) >/tmp/v2-proxy-start.log 2>&1 &
-  local proxy_pid=$!
-  local i
-  for i in $(seq 1 40); do
-    if (cd "$ROOT" && varlock proxy env >/dev/null 2>&1); then
-      break
-    fi
-    sleep 0.25
-  done
-  sudo install -d -m 0755 /tmp/v2-guest-public
-  sudo install -m 0644 "$cert_dir/ca-cert.pem" /tmp/v2-guest-public/ca-cert.pem
-  sudo install -m 0644 "$cert_dir/combined-ca.pem" /tmp/v2-guest-public/combined-ca.pem
-  sudo install -m 0755 workload/guest-boundary.sh /tmp/v2-guest-public/guest-boundary.sh
-
-  eval "$(cd "$ROOT" && varlock proxy env --full --proxy-url "http://127.0.0.1:${PROXY_PORT}" --cert-dir /tmp/v2-guest-public)"
-  placeholder="${GITHUB_TOKEN:-}"
-  if [[ "$placeholder" != vlk_placeholder_* ]]; then
-    echo "isolation-limitation: proxy env did not supply a GITHUB_TOKEN placeholder"
-    kill "$proxy_pid" >/dev/null 2>&1 || true
-    return 2
-  fi
-
   set +e
-  sudo -u "$guest_user" -- env -i \
-    PATH="/usr/bin:/bin" \
-    HOME="$(getent passwd "$guest_user" | cut -d: -f6)" \
-    HTTPS_PROXY="http://127.0.0.1:${PROXY_PORT}" \
-    HTTP_PROXY="http://127.0.0.1:${PROXY_PORT}" \
-    https_proxy="http://127.0.0.1:${PROXY_PORT}" \
-    http_proxy="http://127.0.0.1:${PROXY_PORT}" \
-    SSL_CERT_FILE="/tmp/v2-guest-public/combined-ca.pem" \
-    CURL_CA_BUNDLE="/tmp/v2-guest-public/combined-ca.pem" \
-    GITHUB_TOKEN="$placeholder" \
-    /bin/bash /tmp/v2-guest-public/guest-boundary.sh
-  local guest_rc=$?
+  if docker info >/dev/null 2>&1; then
+    (
+      cd "$guest_dir"
+      run_limited "$GUEST_TIMEOUT_SEC" "varlock docker guest" "${guest_cmd[@]}"
+    )
+  else
+    run_limited "$GUEST_TIMEOUT_SEC" "varlock docker guest" \
+      sg docker -c "cd $(printf '%q' "$guest_dir") && $(printf '%q ' "${guest_cmd[@]}")"
+  fi
+  guest_rc=$?
+  wait_pid_limited "$watcher_pid" "$WATCHER_TIMEOUT_SEC" "trusted-side guest watcher"
+  watcher_rc=$?
   set -e
-  echo "proxy-audit-begin"
-  (cd "$ROOT" && varlock proxy audit --format json) | python3 -c '
-import json, sys
-try:
-    payload = json.load(sys.stdin)
-except Exception:
-    print("proxy-audit: parse-failed")
-    raise SystemExit(0)
-entries = payload if isinstance(payload, list) else payload.get("entries") or payload.get("requests") or []
-matched = 0
-blocked = 0
-for entry in entries:
-    if not isinstance(entry, dict):
-        continue
-    decision = str(entry.get("decision") or "")
-    if entry.get("matched") is True or decision in {"matched", "injected", "allowed"}:
-        matched += 1
-    if entry.get("blocked") is True or decision.startswith("blocked"):
-        blocked += 1
-print(f"proxy-audit: matched={matched} blocked={blocked} entries={len(entries)}")
-'
-  echo "proxy-audit-end"
-  kill "$proxy_pid" >/dev/null 2>&1 || true
-  wait "$proxy_pid" >/dev/null 2>&1 || true
+  cat "$watcher_log"
+  stop_host_service
+  wait "$host_service_pid" >/dev/null 2>&1 || true
+  stop_relay
+  if [[ "$watcher_rc" -ne 0 ]]; then
+    echo "isolation-limitation: trusted-side runtime or outside-channel checks failed"
+    return 1
+  fi
+  grep -q 'docker_inspect_guest=passed' "$watcher_log" || return 1
+  grep -q 'outside_relay_tcp=rejected' "$watcher_log" || return 1
+  grep -q 'unauthorized_control=rejected' "$watcher_log" || return 1
+  grep -q 'relay_source=forwarder' "$watcher_log" || return 1
   return "$guest_rc"
 }
 
 if varlock proxy run --help 2>/dev/null | grep -Eq -- '--sandbox'; then
   if ! docker_ready; then
     echo "installing launcher docker.io after inventory"
-    install_docker || true
+    if ! install_docker; then
+      echo "isolation-limitation: launcher docker install failed"
+      echo "boundary-end"
+      exit 2
+    fi
   fi
   if docker_ready; then
     selected="docker"
   fi
 fi
 
-if [[ "$selected" == "none" ]] && sudo -n true >/dev/null 2>&1; then
-  selected="uid-iptables"
-  reason="docker sandbox unavailable; using guest UID plus loopback-only egress"
-fi
-
 echo "selected=$selected"
-if [[ -n "$reason" ]]; then
-  echo "selection_reason=$reason"
+echo "boundary=docker"
+
+if [[ "$selected" != "docker" ]]; then
+  echo "isolation-limitation: docker guest mechanism is unavailable"
+  echo "uid_fallback=ineligible"
+  echo "boundary-end"
+  exit 2
 fi
 
-guest_rc=1
-case "$selected" in
-  docker)
-    set +e
-    run_docker_guest
-    guest_rc=$?
-    set -e
-    if [[ "$guest_rc" -ne 0 ]]; then
-      echo "docker_mediation=failed"
-      if sudo -n true >/dev/null 2>&1; then
-        echo "selected=uid-iptables"
-        echo "selection_reason=docker sandbox did not complete authorized mediation; using guest UID plus loopback-only egress"
-        set +e
-        run_uid_guest
-        guest_rc=$?
-        set -e
-      fi
-    else
-      echo "docker_mediation=passed"
-    fi
-    ;;
-  uid-iptables)
-    set +e
-    run_uid_guest
-    guest_rc=$?
-    set -e
-    ;;
-  *)
-    echo "isolation-limitation: no existing guest mechanism established the intended boundary"
-    echo "boundary-end"
-    exit 2
-    ;;
-esac
+if run_docker_guest; then
+  echo "docker_mediation=passed"
+  guest_rc=0
+else
+  echo "docker_mediation=failed"
+  echo "uid_fallback=ineligible"
+  guest_rc=1
+fi
 
 echo "boundary-end"
 exit "$guest_rc"

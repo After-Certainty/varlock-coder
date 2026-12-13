@@ -27,7 +27,7 @@ This roadmap does not implement Varlock, Coder, Runtime Conditions, or PADE beha
 | [V6](#v6--reusable-coder-integration) | `PLANNED` | Which components, if any, warrant reusable Coder modules? |
 | [V7](#v7--remote-proxy-and-workload-identity) | `PLANNED` | Can a remotely deployed Varlock credential proxy authenticate workloads using their existing runtime identity rather than shared broker credentials? |
 
-V0 is `COMPLETE` and merged. V1 is `COMPLETE` and merged: a fresh Coder workspace installed pinned Varlock `1.26.0`, a controlled `curl` workload exercised the credential proxy, and owned resources were cleaned up. V1 is compatibility evidence, not an isolation claim. V2 is `COMPLETE` in this pull request because a confined docker guest in a fresh Coder workspace exercised authorized GitHub access through Varlock and failed the recorded credential-access, bypass, destination, and unauthorized-operation probes. Merge of that reviewed pull request is still required before V3 starts.
+V0 is `COMPLETE` and merged. V1 is `COMPLETE` and merged: a fresh Coder workspace installed pinned Varlock `1.26.0`, a controlled `curl` workload exercised the credential proxy, and owned resources were cleaned up. V1 is compatibility evidence, not an isolation claim. V2 is `COMPLETE` in this pull request because corrected live run `20261213052411-2fa6e7` exercised authorized GitHub access from a confined docker guest and failed the recorded credential-access, bypass, destination, and unauthorized-operation probes. Earlier failed runs, including the hung review-fix re-run, are preserved. Merge of that reviewed pull request is still required before V3 starts.
 
 ## Governing principles
 
@@ -292,7 +292,7 @@ Upstream Varlock docs describe candidate mechanisms such as Linux `--sandbox=doc
 
 A completed V2 investigation is not the same thing as a successful security gate.
 
-Experiment 002 recorded a successful confined-guest boundary in run `20261213032138-b6ad60`. Earlier failed runs are preserved and are not rewritten as successes. Proceed to normal V3 work only after this reviewed pull request is merged, and only if later CLI processes run inside that guest boundary. If a later environment cannot reproduce the stated isolation properties, record the limitation, leave the security prerequisite unsatisfied, and do not start ordinary CLI or agent-consumption milestones that depend on that boundary.
+Experiment 002 recorded a successful confined-guest boundary in corrected live run `20261213052411-2fa6e7`. Earlier failed runs, including `20261213035801-2e21ff` and `20261213051433-9a94c3`, are preserved and are not rewritten as successes. Earlier accepted run `20261213032138-b6ad60` remains historical evidence. Proceed to normal V3 work only after this reviewed pull request is merged, and only if later CLI processes run inside that guest boundary. If a later environment cannot reproduce the stated isolation properties, record the limitation, leave the security prerequisite unsatisfied, and do not start ordinary CLI or agent-consumption milestones that depend on that boundary.
 
 A recorded V2 failure may lead only to one of the following, each requiring a separate reviewed decision:
 

@@ -10,6 +10,19 @@ LOOKUP_TEMPLATE_ID=""
 LOOKUP_NAME=""
 LOOKUP_ERROR=""
 
+# Bound Coder CLI calls when the harness exports a timeout helper. Direct
+# cleanup regressions omit the helper and keep the previous invocation.
+coder_timed() {
+  local seconds="$1"
+  local label="$2"
+  shift 2
+  if [[ -n "${CODER_TIMEOUT_PY:-}" && -f "$CODER_TIMEOUT_PY" ]]; then
+    python3 "$CODER_TIMEOUT_PY" "$seconds" "$label" -- "$CODER_BIN" "$@"
+  else
+    "$CODER_BIN" "$@"
+  fi
+}
+
 lookup_reset() {
   LOOKUP_STATUS=""
   LOOKUP_ID=""
@@ -56,7 +69,7 @@ lookup_workspace_list() {
   local rc=0
   LOOKUP_RAW=""
   lookup_reset
-  LOOKUP_RAW="$("$CODER_BIN" list --all --output json 2>/dev/null)" || rc=$?
+  LOOKUP_RAW="$(coder_timed "${CODER_TIMEOUT_SEC:-180}" "workspace list" list --all --output json 2>/dev/null)" || rc=$?
   if [[ "$rc" -ne 0 ]]; then
     LOOKUP_STATUS="error"
     LOOKUP_ERROR="workspace_list_failed:$rc"
@@ -68,7 +81,7 @@ lookup_template_list() {
   local rc=0
   LOOKUP_RAW=""
   lookup_reset
-  LOOKUP_RAW="$("$CODER_BIN" templates list --output json 2>/dev/null)" || rc=$?
+  LOOKUP_RAW="$(coder_timed "${CODER_TIMEOUT_SEC:-180}" "template list" templates list --output json 2>/dev/null)" || rc=$?
   if [[ "$rc" -ne 0 ]]; then
     LOOKUP_STATUS="error"
     LOOKUP_ERROR="template_list_failed:$rc"
@@ -102,7 +115,7 @@ lookup_template_by_id() {
 
 coder_identity() {
   local raw rc=0
-  raw="$("$CODER_BIN" whoami --output json 2>/dev/null)" || rc=$?
+  raw="$(coder_timed "${CODER_TIMEOUT_SEC:-180}" "coder identity" whoami --output json 2>/dev/null)" || rc=$?
   if [[ "$rc" -ne 0 ]]; then
     return 1
   fi

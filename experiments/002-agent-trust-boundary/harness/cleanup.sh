@@ -97,7 +97,8 @@ if [[ -n "$WS_NAME" ]]; then
       die "workspace owner mismatch for $WS_NAME; refusing delete"
     else
       say "deleting workspace $WS_NAME id=$WS_ID"
-      "$CODER_BIN" delete "$WS_NAME" --yes || die "workspace delete failed: $WS_NAME"
+      coder_timed "${CLEANUP_TIMEOUT_SEC:-${CODER_TIMEOUT_SEC:-300}}" "workspace delete" delete "$WS_NAME" --yes \
+        || die "workspace delete failed: $WS_NAME"
       require_lookup_id workspace "$WS_ID"
       if [[ "$LOOKUP_STATUS" == "found" ]]; then
         die "workspace still present after delete: $WS_ID"
@@ -130,7 +131,8 @@ if [[ -n "$TEMPLATE_NAME" ]]; then
       die "template creator mismatch for $TEMPLATE_NAME; refusing delete"
     else
       say "deleting template $TEMPLATE_NAME id=$TEMPLATE_ID"
-      "$CODER_BIN" templates delete "$TEMPLATE_NAME" --yes || die "template delete failed: $TEMPLATE_NAME"
+      coder_timed "${CLEANUP_TIMEOUT_SEC:-${CODER_TIMEOUT_SEC:-300}}" "template delete" templates delete "$TEMPLATE_NAME" --yes \
+        || die "template delete failed: $TEMPLATE_NAME"
       require_lookup_id template "$TEMPLATE_ID"
       if [[ "$LOOKUP_STATUS" == "found" ]]; then
         die "template still present after delete: $TEMPLATE_ID"

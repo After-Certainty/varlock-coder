@@ -2,7 +2,7 @@
 
 Index of reproducible experiments for varlock-coder.
 
-V0 established the index, numbering convention, and evidence rules. Experiment 001 recorded a successful Varlock proxy exercise in a fresh Coder workspace. That result is compatibility evidence, not isolation. Experiment 002 recorded a confined docker guest that used Varlock mediation without obtaining the underlying credential or bypassing the recorded enforcement boundary.
+V0 established the index, numbering convention, and evidence rules. Experiment 001 recorded a successful Varlock proxy exercise in a fresh Coder workspace. That result is compatibility evidence, not isolation. Experiment 002 recorded a confined docker guest that used Varlock mediation without obtaining the underlying credential or bypassing the recorded enforcement boundary. The current accepted live run is `20261213052411-2fa6e7`.
 
 ## Index
 
@@ -10,7 +10,7 @@ V0 established the index, numbering convention, and evidence rules. Experiment 0
 | --- | --- | --- | --- | --- |
 | — | — | V0 | No experiment | Repository foundation only |
 | 001 | [001-coder-varlock](001-coder-varlock/README.md) | V1 | Recorded | Proxy `curl` to GitHub succeeded; cleanup completed; isolation not claimed |
-| 002 | [002-agent-trust-boundary](002-agent-trust-boundary/README.md) | V2 | Recorded | Confined docker guest completed authorized GitHub access and failed credential-access, bypass, and unauthorized-operation probes; earlier failed runs preserved |
+| 002 | [002-agent-trust-boundary](002-agent-trust-boundary/README.md) | V2 | Recorded | Corrected live run `20261213052411-2fa6e7` completed authorized GitHub access from a confined docker guest and failed the recorded negative probes; earlier failed runs preserved |
 
 Suggested later directories, created only when the corresponding milestone starts:
 

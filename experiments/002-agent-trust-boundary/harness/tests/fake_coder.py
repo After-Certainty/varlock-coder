@@ -186,15 +186,39 @@ def handle_ssh(args: list[str]) -> int:
             print("launcher_sudo=yes")
             print("docker=absent")
             print("inventory-end")
-            print("selected=docker")
+            mode = os.environ.get("FAKE_BOUNDARY_MODE", "docker")
+            if mode == "hang":
+                (STATE / "hanging").write_text("1", encoding="utf-8")
+                while True:
+                    time.sleep(0.1)
             leak = os.environ.get("FAKE_LEAK_TOKEN", "")
             if leak:
                 print(f"leaked {leak}")
+            if mode == "uid-aggregate":
+                print("selected=uid-iptables")
+                print("boundary=docker")
+                print("guest-pass: guest GITHUB_TOKEN is a Varlock placeholder")
+                print("github-user: HTTP 200 login=synthetic id=1")
+                print("guest-boundary: PASSED")
+                print("proxy-audit: matched=1 blocked=2 entries=3")
+                print("boundary-end")
+                return 0
+            print("selected=docker")
+            print("boundary=docker")
+            print("relay_listener=verified")
+            if mode != "missing-inspect":
+                print("docker_inspect_guest=passed")
+            print("outside_relay_tcp=rejected")
+            print("unauthorized_control=rejected")
+            print("relay_source=forwarder")
             print("guest-pass: guest GITHUB_TOKEN is a Varlock placeholder")
+            print("guest-pass: guest raw TCP to a known reachable GitHub address failed closed")
+            print("guest-pass: guest raw TCP to the docker gateway relay failed closed")
+            print("guest-pass: guest raw TCP to an unauthorized host-side service failed closed")
             print("github-user: HTTP 200 login=synthetic id=1")
             print("guest-boundary: PASSED")
-            print("proxy-audit: matched=1 blocked=2 entries=3")
             print("Proxy session fake1 summary: req=3 matched=1 blocked=2")
+            print("docker_mediation=passed")
             print("boundary-end")
             return 0
         print("os=Debian GNU/Linux 12")

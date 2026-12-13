@@ -33,9 +33,21 @@ assert "docker sandbox keeps schema off the guest workdir" grep -q 'varlock prox
 assert "docker sandbox loads schema from the trusted launcher path" grep -q -- '--path "$ROOT"' "$EXP/workload/run-boundary.sh"
 assert "linux docker sandbox bridges only to the loopback proxy" grep -q 'docker_loopback_bridge=enabled' "$EXP/workload/run-boundary.sh"
 assert "linux docker relay binds the docker gateway rather than the public interface" grep -q 'bind=${gateway}' "$EXP/workload/run-boundary.sh"
+assert "relay setup verifies the bound listener" grep -q 'relay_listener=verified' "$EXP/workload/run-boundary.sh"
+assert "relay ingress uses a dedicated chain before unmatched drops" grep -q 'VLK_V2_RELAY' "$EXP/workload/run-boundary.sh"
+assert "relay chain allows the loopback proxy hop" grep -q -- '-i lo -p tcp --dport "$port" -j ACCEPT' "$EXP/workload/run-boundary.sh"
+assert "launcher records the relay pidfile" grep -q 'RELAY_PIDFILE' "$EXP/workload/run-boundary.sh"
+assert "launcher cleanup stops the relay" grep -q 'stop_relay' "$EXP/workload/run-boundary.sh"
+assert "launcher removes the root-created relay pidfile" grep -q 'sudo rm -f "$RELAY_PIDFILE"' "$EXP/workload/run-boundary.sh"
+assert "launcher cleanup cannot override the guest exit status" grep -q "trap 'cleanup_boundary || true' EXIT" "$EXP/workload/run-boundary.sh"
+assert "live harness bounds the boundary exercise" grep -q 'BOUNDARY_TIMEOUT_SEC' "$EXP/harness/run.sh"
+assert "timeout helper is present" test -f "$EXP/workload/run_timeout.py"
+assert "docker failure does not fall through to UID acceptance" grep -q 'uid_fallback=ineligible' "$EXP/workload/run-boundary.sh"
+assert "guest probe uses raw TCP containment checks" grep -q 'raw_connect' "$EXP/workload/guest-boundary.sh"
 assert "direct metadata probe unsets ALL_PROXY" grep -q 'ALL_PROXY' "$EXP/workload/guest-boundary.sh"
 assert "live harness requires matched and blocked proxy decisions" grep -q 'matched=\[1-9\]' "$EXP/harness/run.sh"
-assert "uid fallback records sanitized proxy audit counts" grep -q 'proxy-audit: matched=' "$EXP/workload/run-boundary.sh"
+assert "live harness requires one docker boundary" grep -q 'boundary=docker' "$EXP/harness/run.sh"
+assert "live harness rejects proxy-audit aggregation" grep -q 'proxy-audit:' "$EXP/harness/run.sh"
 assert "template pins Varlock 1.26.0" grep -q 'VARLOCK_VERSION="1.26.0"' "$TEMPLATE/scripts/varlock-pin.sh"
 assert "template pins the linux-x64 archive digest" grep -q '8800bc47a14b7e4372295ff079b943ee73c5ff95da48be1b08afdcb9b6ceba03' "$TEMPLATE/scripts/varlock-pin.sh"
 assert "V2 template omits Codex and Grok install scripts" bash -c "! test -e '$TEMPLATE/scripts/install-agents.sh'"
@@ -59,7 +71,8 @@ assert "cleanup searches recorded workspace IDs" grep -q 'lookup_workspace_by_id
 assert "secret scan distinguishes clean, match, and error" grep -q 'SCAN_STATUS' "$EXP/harness/run.sh"
 assert "experiment record documents the confined-guest boundary" grep -q 'confined guest' "$EXP/README.md"
 assert "experiment record preserves failed live runs" grep -q '20261213025028-c6e800' "$EXP/README.md"
-assert "experiment record names the accepted live run" grep -q '20261213032138-b6ad60' "$EXP/README.md"
+assert "experiment record names the accepted live run" grep -q '20261213052411-2fa6e7' "$EXP/README.md"
+assert "experiment record preserves the hung review-fix run" grep -q '20261213035801-2e21ff' "$EXP/README.md"
 
 if env -u VARLOCK_CODER_V2_LIVE -u VARLOCK_V2_GITHUB_TOKEN \
   bash "$EXP/harness/run.sh" >/tmp/v2-harness-refuse.out 2>&1; then
@@ -75,7 +88,16 @@ bash -n "$EXP/harness/lookup.sh"
 bash -n "$EXP/workload/inventory.sh"
 bash -n "$EXP/workload/guest-boundary.sh"
 bash -n "$EXP/workload/run-boundary.sh"
-python3 -m py_compile "$EXP/harness/lookup.py" "$EXP/harness/scan.py" "$EXP/harness/tests/fake_coder.py" "$EXP/harness/tests/fake_curl.py" "$EXP/harness/tests/fail_scan.py"
+python3 -m py_compile "$EXP/harness/lookup.py" "$EXP/harness/scan.py" "$EXP/workload/run_timeout.py" "$EXP/harness/tests/fake_coder.py" "$EXP/harness/tests/fake_curl.py" "$EXP/harness/tests/fail_scan.py"
+if python3 "$EXP/workload/run_timeout.py" 1 "timeout self-check" -- sleep 5 >/tmp/v2-timeout-self.out 2>&1; then
+  printf 'FAIL: timeout helper allowed a command to outlive its deadline\n' >&2
+  fail=1
+elif ! grep -q 'timed out' /tmp/v2-timeout-self.out; then
+  printf 'FAIL: timeout helper did not report the expired deadline\n' >&2
+  fail=1
+else
+  printf 'ok: timeout helper stops a command that exceeds its deadline\n'
+fi
 bash "$EXP/harness/tests/run_behavior.sh"
 bash -n "$TEMPLATE/scripts/install-varlock.sh"
 bash -n "$TEMPLATE/scripts/varlock-pin.sh"
