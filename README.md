@@ -14,9 +14,9 @@ The longer-term objective is reproducible implementation evidence that can infor
 
 ## Status
 
-**Experimental. V0 foundation complete in this pull request; V1 has not started.**
+**Experimental. V0 is merged. V1 scaffolding is in progress; live Coder/Varlock evidence is not recorded yet.**
 
-This repository now has documentation, architectural principles, contribution conventions, experimental methodology, and minimal CI. Merge of the reviewed foundation pull request is still required before V1. No workspace template, Varlock installation, isolation boundary, CLI fulfillment path, agent runtime, or Runtime Conditions adapter has been implemented here.
+This repository has documentation, architectural principles, contribution conventions, experimental methodology, and minimal CI. V1 now includes an experiment-owned Debian 12 GCE template, a pinned Varlock install path, and a controlled `curl` workload. Live workspace create/stop/destroy has not been run. No isolation boundary, ordinary CLI fulfillment claim, agent runtime, or Runtime Conditions adapter has been demonstrated here.
 
 See [ROADMAP.md](ROADMAP.md) for the sequential milestones and [experiments/README.md](experiments/README.md) for the experiment index.
 
@@ -62,9 +62,9 @@ Conceptual architecture and trust boundaries are in [docs/architecture.md](docs/
 
 | Area | Status |
 | --- | --- |
-| Repository documentation and agent conventions | This milestone |
-| Minimal documentation/hygiene CI | This milestone |
-| Varlock operation in a Coder workspace | Not started |
+| Repository documentation and agent conventions | Complete |
+| Minimal documentation/hygiene CI | Complete |
+| Varlock operation in a Coder workspace | Scaffolding in progress; live evidence not recorded |
 | Agent credential trust boundary | Not started |
 | Ordinary CLI fulfillment | Not started |
 | AI agent consumption | Not started |
@@ -72,7 +72,7 @@ Conceptual architecture and trust boundaries are in [docs/architecture.md](docs/
 | Reusable Coder modules | Not started |
 | Remote proxy / workload identity | Not started |
 
-No Coder template in this repository is active. No live Coder, cloud, or broker infrastructure is created or modified by V0.
+The V1 template is experiment scaffolding only. It is not an active everyday template. No live Coder or cloud infrastructure is created or modified by this pull request.
 
 ## Documentation
 
@@ -81,6 +81,8 @@ No Coder template in this repository is active. No live Coder, cloud, or broker 
 - [docs/README.md](docs/README.md) — documentation index
 - [docs/architecture.md](docs/architecture.md) — conceptual architecture, trust boundaries, and open questions
 - [experiments/README.md](experiments/README.md) — experiment index and evidence rules
+- [experiments/001-coder-varlock/README.md](experiments/001-coder-varlock/README.md) — V1 experiment record and scaffolding
+- [templates/v1-coder-varlock/README.md](templates/v1-coder-varlock/README.md) — experiment-owned V1 Coder template
 
 ## Security limitations
 

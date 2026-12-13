@@ -2,13 +2,14 @@
 
 Index of reproducible experiments for varlock-coder.
 
-No implementation experiment has been run in this repository. V0 establishes the index, numbering convention, and evidence rules. Numbered experiment directories begin with later milestones.
+V0 established the index, numbering convention, and evidence rules. Experiment 001 scaffolding exists. No live implementation experiment has been recorded yet.
 
 ## Index
 
 | ID | Directory | Milestone | Status | Result |
 | --- | --- | --- | --- | --- |
 | — | — | V0 | No experiment | Repository foundation only |
+| 001 | [001-coder-varlock](001-coder-varlock/README.md) | V1 | Scaffolding | Live run not recorded |
 
 Suggested later directories, created only when the corresponding milestone starts:
 
@@ -22,7 +23,7 @@ experiments/
 └── ...
 ```
 
-Do not create those directories during V0.
+Create a numbered directory only when the corresponding milestone starts.
 
 ## External reference evidence
 

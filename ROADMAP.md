@@ -19,7 +19,7 @@ This roadmap does not implement Varlock, Coder, Runtime Conditions, or PADE beha
 | Milestone | Status | Question |
 | --- | --- | --- |
 | [V0](#v0--repository-foundation) | `COMPLETE` | Can the repository establish documentation, conventions, architecture, experimental method, and minimal CI without starting implementation? |
-| [V1](#v1--varlock-operation-in-a-coder-environment) | `PLANNED` | Can the currently released Varlock credential proxy operate successfully within infrastructure provisioned by Coder? |
+| [V1](#v1--varlock-operation-in-a-coder-environment) | `IN PROGRESS` | Can the currently released Varlock credential proxy operate successfully within infrastructure provisioned by Coder? |
 | [V2](#v2--agent-credential-trust-boundary) | `PLANNED` | Can an agent exercise authorized operations through Varlock without obtaining the underlying credential or bypassing the intended enforcement boundary? |
 | [V3](#v3--ordinary-cli-fulfillment) | `PLANNED` | Can existing command-line tools exercise authorized capabilities through Varlock without application-specific changes? |
 | [V4](#v4--ai-agent-consumption) | `PLANNED` | Can an existing AI coding agent use ordinary CLI tooling through the established Varlock credential mediation boundary? |
@@ -27,7 +27,7 @@ This roadmap does not implement Varlock, Coder, Runtime Conditions, or PADE beha
 | [V6](#v6--reusable-coder-integration) | `PLANNED` | Which components, if any, warrant reusable Coder modules? |
 | [V7](#v7--remote-proxy-and-workload-identity) | `PLANNED` | Can a remotely deployed Varlock credential proxy authenticate workloads using their existing runtime identity rather than shared broker credentials? |
 
-V0 is marked `COMPLETE` in this foundation pull request because the documentation, conventions, architecture notes, experiment index, and hygiene CI are present and CI has passed. Merge of that reviewed pull request is still required before V1 starts. Do not open a separate bookkeeping milestone solely to flip the V0 status after merge.
+V0 is `COMPLETE` and merged. V1 is `IN PROGRESS` for repository scaffolding. Live Coder/Varlock evidence is still required before V1 can be marked `COMPLETE`.
 
 ## Governing principles
 
@@ -152,7 +152,7 @@ V0 documentation and CI evidence are recorded in this foundation pull request, a
 
 ## V1 — Varlock operation in a Coder environment
 
-**Status:** `PLANNED`
+**Status:** `IN PROGRESS`
 
 ### Architectural question
 
