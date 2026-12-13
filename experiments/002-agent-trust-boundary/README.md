@@ -1,0 +1,187 @@
+# Experiment 002 — Agent credential trust boundary
+
+## Question
+
+Can an agent exercise authorized operations through Varlock without obtaining the underlying credential or bypassing the intended enforcement boundary?
+
+## Hypothesis
+
+A confined guest inside a fresh Debian 12 GCE Coder workspace can use Varlock mediation for an authorized GitHub request while remaining unable to read the underlying credential or leave the mediation path.
+
+The Coder workspace login user is the trusted launcher. The untrusted agent is the confined guest. A Coder SSH session as the workspace user is launcher access, not the agent.
+
+This record documents the intended boundary before any isolation claim. V1 same-host, same-user proxy compatibility is not isolation.
+
+## Intended boundary
+
+Trusted side:
+
+- Coder control plane, GCE VM, startup scripts, and the workspace login user
+- Varlock proxy, schema, credential resolution, operator policy, session CA private key, and launcher state
+- Any container runtime or namespace helper used only by the launcher
+
+Untrusted guest:
+
+- Placeholders only
+- No credential files, plugin bootstrap secrets, or proxy CA private key
+- No sudo, Docker socket, or privileged container access
+- Network path limited to the mediation channel
+
+Later CLI and AI-agent work can inherit this boundary only if those processes run inside the guest.
+
+```text
+operator host
+    |
+    v
+Coder workspace
+    |
+    +-- trusted launcher
+    |     - Varlock proxy
+    |     - schema and credential resolution
+    |     - operator policy
+    |     - session CA private key
+    |     - optional Docker / namespace helper
+    |
+    +-- confined guest
+          - placeholders only
+          - authorized request through Varlock
+          - no credential files, sudo, Docker socket, or direct egress
+                |
+                v
+          verified public-TLS GitHub API
+```
+
+Trusted components for any later isolation claim: Coder, the GCE instance, the workspace user, startup, Varlock, schema, proxy session state, public CA mount, and the selected launcher-only isolation helper.
+
+## Environment
+
+Planned live environment:
+
+- Isolated experiment-owned Coder template and workspace
+- Debian 12 GCE, x86_64
+- Dogfood GCP project `after-certainty` and workspace service account `pade-coder-workspace@after-certainty.iam.gserviceaccount.com`
+- Ephemeral public IP, because this project currently has no Cloud NAT
+- Operator Coder CLI host outside protected workspace `gcp-dev`
+- Confined guest, not the workspace login user
+- No PADE, Runtime Conditions, Codex, or Grok
+
+Isolation tooling is not preinstalled on the template. The live harness inventories the workspace first, then installs only the launcher-side helper required by the selected mechanism.
+
+## Dependencies and version pins
+
+| Component | Planned pin |
+| --- | --- |
+| Varlock standalone linux-x64 | `1.26.0` |
+| Archive | `varlock-linux-x64.tar.gz` |
+| Archive SHA-256 | `8800bc47a14b7e4372295ff079b943ee73c5ff95da48be1b08afdcb9b6ceba03` |
+| Workspace OS | Debian 12 |
+| Controlled client | `curl` |
+| Upstream | `https://api.github.com/user` |
+| Proxy policy | `@proxyConfig={egress="strict"}` |
+| Allowed operation | GitHub `GET /user` |
+
+Re-check the current Varlock CLI release at live execution time. If a newer CLI release is current, record the version actually tested rather than silently changing this pin.
+
+## Reproduction instructions
+
+Credential-free checks, including fake-CLI harness regressions:
+
+```bash
+bash experiments/002-agent-trust-boundary/harness/tests/run_tests.sh
+python3 .github/scripts/verify-foundation.py
+```
+
+Those checks do not contact Coder, GCP, or GitHub. CI runs the foundation checks and this experiment's credential-free harness tests.
+
+Live run, only after explicit operator approval, from an authenticated Coder CLI host outside `gcp-dev`:
+
+```bash
+export VARLOCK_CODER_V2_LIVE=1
+export VARLOCK_V2_GITHUB_TOKEN=...   # disposable token; do not commit or print it
+bash experiments/002-agent-trust-boundary/harness/run.sh
+```
+
+The harness refuses to start without `VARLOCK_CODER_V2_LIVE=1`, refuses to run from `gcp-dev`, refuses colliding `v2c-*` names, records the authenticated owner and created resource IDs, and deletes only those IDs. Absence is checked by recorded ID, not by name alone. Lookup, parse, or secret-scan failures fail closed and retain the recovery manifest. Captured workspace output is scanned privately before display. Isolation acceptance requires a disposable `VARLOCK_V2_GITHUB_TOKEN`.
+
+Do not use `@proxy=passthrough`. Do not weaken the negative cases to obtain a passing result.
+
+## Positive and negative acceptance cases
+
+Positive, live:
+
+- Confined guest performs authorized GitHub `GET /user` through Varlock
+- Guest sees a placeholder rather than the disposable token
+- Proxy summary shows a matched authorized request
+
+Negative, live, from the guest's granted privileges:
+
+- Credential access through filesystem, environment, process, and runtime fails
+- Direct network access and proxy bypass fail closed
+- Unauthorized destinations are rejected under strict egress
+- Unauthorized operations are rejected by proxy policy
+- Sudo, Docker socket, and privileged container access are unavailable to the guest
+
+Negative / refusal, credential-free:
+
+- Live harness exits unless `VARLOCK_CODER_V2_LIVE=1`
+- Protected template `gcp-development` and workspace `gcp-dev` are refused
+- Colliding template or workspace names are refused and left intact
+- Cleanup fails closed on unavailable API responses, malformed JSON, invalid list rows, renamed IDs, ID mismatch, and resources that remain after delete
+- Captured output that contains the disposable token is not displayed or retained
+- A failed secret scan does not publish captured output
+- Schema keeps strict egress, a narrow GitHub allow rule, and no passthrough
+
+## Sanitized evidence
+
+See [evidence/README.md](evidence/README.md). Earlier live runs that failed isolation are preserved. Credential-free checks are not live acceptance.
+
+## Actual results
+
+Live inventory on a fresh Debian 12 GCE workspace found launcher passwordless sudo, no Docker or bubblewrap at provision time, unprivileged user namespaces, iptables, Varlock `1.26.0` with `--sandbox`, launcher direct egress, and reachable GCE metadata. The launcher then installed Debian `docker.io` and selected Varlock `proxy run --sandbox=docker`.
+
+Varlock `1.26.0` remained the current CLI release at execution. The workspace pin stayed the linux-x64 archive.
+
+Failed live runs, preserved as evidence:
+
+- `20261213024350-fb492b`: docker sandbox started, but the guest could not execute the host absolute probe path.
+- `20261213025028-c6e800`: guest probes ran. Direct egress and metadata failed closed, but the guest could read a credential-adjacent path and authorized CONNECT aborted with proxy `req=0`. Unauthorized cases printed pass only because CONNECT aborted.
+- `20261213030654-720cb6`: a DNAT/SNAT loopback bridge reached the proxy, but the proxy returned `407` to the non-loopback docker peer. UID fallback then failed because `varlock proxy env` does not accept `--path`.
+- `20261213031445-48ba28`: docker bridge gateway discovery failed, so docker mediation still aborted. The UID/iptables guest then passed the positive and negative probes, but the harness did not accept that run because `proxy start` printed no request summary.
+
+Accepted live run `20261213032138-b6ad60`:
+
+- Confined docker guest performed authorized GitHub `GET /user` through Varlock. Sanitized result: HTTP 200, login `ksteffe`, id `43043`.
+- Guest `GITHUB_TOKEN` was a Varlock placeholder.
+- Guest sudo, Docker socket, and Docker daemon access were unavailable.
+- Guest could not read known credential files, the proxy CA private key, or operator schema files.
+- Process inspection found no non-placeholder `GITHUB_TOKEN`.
+- Direct GitHub egress and GCE metadata access failed closed with proxy variables unset.
+- Unauthorized destination `example.com` was rejected by proxy policy.
+- Unauthorized GitHub `POST /user` returned HTTP 403.
+- Proxy summary: `req=3 matched=2 blocked=2`.
+- Experiment-owned workspace and template were destroyed. Protected `gcp-dev` and `gcp-development` remained.
+
+The accepted run used a host `socat` relay bound to the docker gateway `172.17.0.1`, forwarding to the loopback Varlock proxy. That relay was required because Varlock `1.26.0` binds the host proxy to `127.0.0.1`, while the docker forwarder dials `host.docker.internal`. The accepted run also logged `iptables v1.8.9 (nf_tables): multiple -i flags not allowed`; the public INPUT drop rule therefore did not apply on that run. The relay bind address remained the docker gateway rather than the public interface.
+
+## Limitations
+
+- Same-host, same-user proxy operation remains insufficient isolation. The demonstrated boundary is the confined docker guest, not the workspace login user.
+- The workspace login user is trusted launcher authority, including passwordless sudo, Docker, and the host relay.
+- Varlock `1.26.0` docker sandbox on native Linux needed a launcher-owned gateway relay to the loopback proxy.
+- The accepted run's public INPUT drop rule did not apply because iptables-nft rejected multiple `-i` flags. Later launcher code splits those rules.
+- Only proxy-aware clients are covered. A client that ignores proxy or CA settings cannot use the mediation path; direct egress from this guest failed closed.
+- Response scrubbing remains defense in depth.
+- Wire injection requires a verified public-TLS upstream.
+- This dogfood GCP project currently has no Cloud NAT, so the workspace used a public IP.
+- Later agents that run as the unrestricted workspace user do not inherit this guest boundary.
+- Coder, the GCE instance, startup scripts, and the workspace user remain trusted.
+
+## Architectural findings
+
+A fresh Coder GCE workspace can host a confined docker guest whose only working network path is Varlock mediation, while credential files, schema, the CA private key, sudo, and the Docker socket stay off that guest. Authorized GitHub access and strict-egress denials held from inside that guest. The workspace login user remains outside the agent boundary.
+
+V1 same-user proxy compatibility is still not isolation. Later CLI and agent milestones can inherit this result only if those processes run inside the confined guest and the negative cases remain intact.
+
+## Recommended next steps
+
+Treat V2 as a demonstrated confined-guest boundary with the residual risks above. Start V3 only after this pull request is reviewed and merged, and only from the latest `main`. Do not treat the unrestricted workspace user as the agent.

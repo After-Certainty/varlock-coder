@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Credential-free V2 scaffolding checks. Does not contact Coder or GCP.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
+EXP="$ROOT/experiments/002-agent-trust-boundary"
+TEMPLATE="$ROOT/templates/v2-agent-trust-boundary"
+V1_TEMPLATE="$ROOT/templates/v1-coder-varlock"
+fail=0
+
+assert() {
+  local message="$1"
+  shift
+  if ! "$@"; then
+    printf 'FAIL: %s\n' "$message" >&2
+    fail=1
+  else
+    printf 'ok: %s\n' "$message"
+  fi
+}
+
+assert "harness scripts are present" test -f "$EXP/harness/run.sh"
+assert "schema uses strict egress" grep -q '@proxyConfig={egress="strict"}' "$EXP/.env.schema"
+assert "schema allows GitHub GET /user" grep -q '@proxy(domain="api.github.com", path="/user", method=GET)' "$EXP/.env.schema"
+assert "schema blocks mutating GitHub /user operations" grep -q 'block=true' "$EXP/.env.schema"
+assert "schema keeps GITHUB_TOKEN sensitive" grep -q '@sensitive' "$EXP/.env.schema"
+assert "schema does not use passthrough" bash -c "! grep -q '@proxy=passthrough' '$EXP/.env.schema'"
+assert "guest probe never echoes the token variable as a raw dump" grep -vq 'echo .*GITHUB_TOKEN' "$EXP/workload/guest-boundary.sh"
+assert "guest probe reports the readable credential path" grep -q 'guest can read credential path' "$EXP/workload/guest-boundary.sh"
+assert "guest probe requires proxy-policy denial rather than CONNECT abort" grep -q 'was not demonstrated as a proxy-policy denial' "$EXP/workload/guest-boundary.sh"
+assert "boundary launcher inventories before selection" grep -q 'inventory.sh' "$EXP/workload/run-boundary.sh"
+assert "docker sandbox keeps schema off the guest workdir" grep -q 'varlock proxy run' "$EXP/workload/run-boundary.sh"
+assert "docker sandbox loads schema from the trusted launcher path" grep -q -- '--path "$ROOT"' "$EXP/workload/run-boundary.sh"
+assert "linux docker sandbox bridges only to the loopback proxy" grep -q 'docker_loopback_bridge=enabled' "$EXP/workload/run-boundary.sh"
+assert "linux docker relay binds the docker gateway rather than the public interface" grep -q 'bind=${gateway}' "$EXP/workload/run-boundary.sh"
+assert "direct metadata probe unsets ALL_PROXY" grep -q 'ALL_PROXY' "$EXP/workload/guest-boundary.sh"
+assert "live harness requires matched and blocked proxy decisions" grep -q 'matched=\[1-9\]' "$EXP/harness/run.sh"
+assert "uid fallback records sanitized proxy audit counts" grep -q 'proxy-audit: matched=' "$EXP/workload/run-boundary.sh"
+assert "template pins Varlock 1.26.0" grep -q 'VARLOCK_VERSION="1.26.0"' "$TEMPLATE/scripts/varlock-pin.sh"
+assert "template pins the linux-x64 archive digest" grep -q '8800bc47a14b7e4372295ff079b943ee73c5ff95da48be1b08afdcb9b6ceba03' "$TEMPLATE/scripts/varlock-pin.sh"
+assert "V2 template omits Codex and Grok install scripts" bash -c "! test -e '$TEMPLATE/scripts/install-agents.sh'"
+assert "V1 template remains present for Experiment 001" test -f "$V1_TEMPLATE/main.tf"
+assert "template Terraform and scripts do not mention PADE" bash -c "! grep -Rqi pade '$TEMPLATE' --include='*.tf' --include='*.sh' --include='*.tftpl'"
+assert "template Terraform and scripts do not mention Runtime Conditions" bash -c "! grep -RqiE 'runtimeconditions|rc-pade' '$TEMPLATE' --include='*.tf' --include='*.sh' --include='*.tftpl'"
+assert "live harness requires operator approval" grep -q 'VARLOCK_CODER_V2_LIVE' "$EXP/harness/run.sh"
+assert "live harness refuses gcp-dev" grep -q 'gcp-dev' "$EXP/harness/run.sh"
+assert "generated workspace names stay inside v2c-* ownership" grep -q 'NAME_PREFIX}-w-' "$EXP/harness/run.sh"
+assert "cleanup refuses gcp-development" grep -q 'gcp-development' "$EXP/harness/cleanup.sh"
+assert "live harness uses public IP on the no-NAT dogfood project" grep -q 'ENABLE_PUBLIC_IP="${ENABLE_PUBLIC_IP:-true}"' "$EXP/harness/run.sh"
+assert "live harness keeps the template lockfile" grep -q "rsync -a --exclude '.terraform'" "$EXP/harness/run.sh"
+assert "cleanup verifies protected resources remain" grep -q 'protected workspace gcp-dev is missing after cleanup' "$EXP/harness/cleanup.sh"
+assert "lookup reads Coder template list JSON wrapper" grep -q 'item.get("Template", item)' "$EXP/harness/lookup.py"
+assert "live harness preflights the disposable GitHub token" grep -q 'github_preflight' "$EXP/harness/run.sh"
+assert "live harness captures boundary stderr" grep -q '2>&1' "$EXP/harness/run.sh"
+assert "live harness disables ambient curl config" grep -q -- '--disable' "$EXP/harness/run.sh"
+assert "live harness records resource IDs before cleanup" grep -q 'TEMPLATE_ID' "$EXP/harness/run.sh"
+assert "cleanup refuses delete without a recorded workspace ID" grep -q 'without a recorded ID from this run' "$EXP/harness/cleanup.sh"
+assert "cleanup searches recorded workspace IDs" grep -q 'lookup_workspace_by_id' "$EXP/harness/cleanup.sh"
+assert "secret scan distinguishes clean, match, and error" grep -q 'SCAN_STATUS' "$EXP/harness/run.sh"
+assert "experiment record documents the confined-guest boundary" grep -q 'confined guest' "$EXP/README.md"
+assert "experiment record preserves failed live runs" grep -q '20261213025028-c6e800' "$EXP/README.md"
+assert "experiment record names the accepted live run" grep -q '20261213032138-b6ad60' "$EXP/README.md"
+
+if env -u VARLOCK_CODER_V2_LIVE -u VARLOCK_V2_GITHUB_TOKEN \
+  bash "$EXP/harness/run.sh" >/tmp/v2-harness-refuse.out 2>&1; then
+  printf 'FAIL: live harness ran without VARLOCK_CODER_V2_LIVE=1\n' >&2
+  fail=1
+else
+  printf 'ok: live harness refuses to run without operator approval\n'
+fi
+
+bash -n "$EXP/harness/run.sh"
+bash -n "$EXP/harness/cleanup.sh"
+bash -n "$EXP/harness/lookup.sh"
+bash -n "$EXP/workload/inventory.sh"
+bash -n "$EXP/workload/guest-boundary.sh"
+bash -n "$EXP/workload/run-boundary.sh"
+python3 -m py_compile "$EXP/harness/lookup.py" "$EXP/harness/scan.py" "$EXP/harness/tests/fake_coder.py" "$EXP/harness/tests/fake_curl.py" "$EXP/harness/tests/fail_scan.py"
+bash "$EXP/harness/tests/run_behavior.sh"
+bash -n "$TEMPLATE/scripts/install-varlock.sh"
+bash -n "$TEMPLATE/scripts/varlock-pin.sh"
+
+if command -v terraform >/dev/null 2>&1; then
+  terraform -chdir="$TEMPLATE" fmt -check
+  printf 'ok: terraform fmt\n'
+fi
+
+if ((fail)); then
+  exit 1
+fi
+printf 'V2 scaffolding checks passed.\n'

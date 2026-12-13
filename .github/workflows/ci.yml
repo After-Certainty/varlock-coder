@@ -29,3 +29,6 @@ jobs:
 
       - name: V1 credential-free harness checks
         run: bash experiments/001-coder-varlock/harness/tests/run_tests.sh
+
+      - name: V2 credential-free harness checks
+        run: bash experiments/002-agent-trust-boundary/harness/tests/run_tests.sh
