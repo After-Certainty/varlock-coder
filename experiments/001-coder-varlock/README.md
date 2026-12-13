@@ -21,6 +21,8 @@ Planned live environment:
 - Operator Coder CLI host outside protected workspace `gcp-dev`
 - No PADE, Runtime Conditions, Docker, or agent runtime
 
+The recorded Experiment 001 runs used that environment. A later template revision added pinned Codex and Grok CLIs for operator workspace use. That later tooling is not part of the recorded V1 proxy-compatibility result and is not an isolation or agent-consumption claim.
+
 ## Dependencies and version pins
 
 | Component | Planned pin |

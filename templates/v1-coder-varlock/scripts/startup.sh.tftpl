@@ -25,7 +25,16 @@ chmod 0644 "$pin_file" "$install_script"
 source "$install_script"
 install_varlock "$pin_file"
 
-install -d -o "$workspace_user" -g "$workspace_user" -m 0755 "$workspace_home/.local/bin"
+# GNU install -d can leave parent directories owned by root. The later
+# workspace-user CLI install needs to create ~/.local/share.
+install -d -m 0755 \
+  "$workspace_home/.local" \
+  "$workspace_home/.local/bin" \
+  "$workspace_home/.local/share"
+chown "$workspace_user:$workspace_user" \
+  "$workspace_home/.local" \
+  "$workspace_home/.local/bin" \
+  "$workspace_home/.local/share"
 ln -sfn /usr/local/bin/varlock "$workspace_home/.local/bin/varlock"
 chown -h "$workspace_user:$workspace_user" "$workspace_home/.local/bin/varlock"
 

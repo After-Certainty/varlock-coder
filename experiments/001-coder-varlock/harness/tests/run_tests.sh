@@ -24,6 +24,14 @@ assert "schema keeps GITHUB_TOKEN sensitive" grep -q '@sensitive' "$EXP/.env.sch
 assert "workload never echoes the token variable as a raw dump" grep -vq 'echo .*GITHUB_TOKEN' "$EXP/workload/github-user.sh"
 assert "template pins Varlock 1.26.0" grep -q 'VARLOCK_VERSION="1.26.0"' "$TEMPLATE/scripts/varlock-pin.sh"
 assert "template pins the linux-x64 archive digest" grep -q '8800bc47a14b7e4372295ff079b943ee73c5ff95da48be1b08afdcb9b6ceba03' "$TEMPLATE/scripts/varlock-pin.sh"
+assert "template pins Codex 0.174.0" grep -q 'CODEX_VERSION="0.174.0"' "$TEMPLATE/scripts/agents-pin.sh"
+assert "template pins the Codex archive digest" grep -q 'c354d08714521549f1b7f68de00c1eceab1672ef621f421e803ba056a7a51013' "$TEMPLATE/scripts/agents-pin.sh"
+assert "template pins Grok 1.0.112" grep -q 'GROK_VERSION="1.0.112"' "$TEMPLATE/scripts/agents-pin.sh"
+assert "template pins the Grok binary digest" grep -q 'ceafd11e39f97a608b7ff467bc7830a4f2102ae5ca2465445f032c12e2233145' "$TEMPLATE/scripts/agents-pin.sh"
+assert "Codex permissions stay in the workspace agent script" grep -q 'codex-permissions.sh' "$TEMPLATE/agent.tf"
+assert "agent script provisions Codex permissions after install" grep -q 'provision_codex_permissions' "$TEMPLATE/scripts/install-agents.sh"
+assert "startup gives the workspace user ownership of ~/.local" grep -q 'chown "$workspace_user:$workspace_user"' "$TEMPLATE/scripts/startup.sh.tftpl"
+assert "startup creates ~/.local/share for later user installs" grep -q '.local/share' "$TEMPLATE/scripts/startup.sh.tftpl"
 assert "template Terraform and scripts do not mention PADE" bash -c "! grep -Rqi pade '$TEMPLATE' --include='*.tf' --include='*.sh' --include='*.tftpl'"
 assert "template Terraform and scripts do not mention Runtime Conditions" bash -c "! grep -RqiE 'runtimeconditions|rc-pade' '$TEMPLATE' --include='*.tf' --include='*.sh' --include='*.tftpl'"
 assert "live harness requires operator approval" grep -q 'VARLOCK_CODER_V1_LIVE' "$EXP/harness/run.sh"
@@ -58,6 +66,11 @@ python3 -m py_compile "$EXP/harness/lookup.py" "$EXP/harness/scan.py" "$EXP/harn
 bash "$EXP/harness/tests/run_behavior.sh"
 bash -n "$TEMPLATE/scripts/install-varlock.sh"
 bash -n "$TEMPLATE/scripts/varlock-pin.sh"
+bash -n "$TEMPLATE/scripts/install-release.sh"
+bash -n "$TEMPLATE/scripts/install-agents.sh"
+bash -n "$TEMPLATE/scripts/agents-pin.sh"
+bash -n "$TEMPLATE/scripts/codex-permissions.sh"
+bash "$ROOT/experiments/001-coder-varlock/harness/tests/codex_permissions.sh"
 
 if command -v terraform >/dev/null 2>&1; then
   terraform -chdir="$TEMPLATE" fmt -check
