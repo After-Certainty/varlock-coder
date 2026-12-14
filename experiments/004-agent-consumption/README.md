@@ -150,23 +150,54 @@ See [evidence/README.md](evidence/README.md). Credential-free checks are not liv
 
 Implementation started from merged `main` at `603771d`. The agent investigation is recorded in [investigation.md](investigation.md). That investigation is source evidence. It is not the live result.
 
-Live Coder, GCP, GitHub, and Cursor Agent use waits for explicit operator approval. No live Experiment 004 run has been recorded yet. Credential-free checks do not demonstrate agent consumption.
+Live run `20261214021708-5c5572` used a fresh Debian 12 GCE workspace from the experiment-owned V4 template. At that execution, Cursor Agent installer `2026.12.10-bbb5732`, GitHub CLI `v2.107.0`, and Varlock CLI `varlock@1.26.0` remained current. The workspace reported Varlock `1.26.0`. The guest reported `gh version 2.107.0 (2026-12-10)` and Cursor Agent `2026.12.10-bbb5732`. The trusted launcher built a guest image that checksum-verified both binaries. Cursor Agent ran inside the confined docker guest, not as the unrestricted workspace login user.
+
+Recorded positive results from that run:
+
+- Confined-guest Cursor Agent completed the authorized GitHub CLI lookup through Varlock. Sanitized result: login `ksteffe`, id `43043`.
+- Guest `GITHUB_TOKEN` and `CURSOR_API_KEY` remained Varlock placeholders.
+- Guest `gh --version` and `cursor-agent --version` matched the planned pins.
+- Proxy summary: `req=67 matched=65 blocked=4`. The authorized agent lookup and the earlier guest GitHub request are among the matched requests.
+- Varlock printed a generic-placeholder warning for `GITHUB_TOKEN` and `CURSOR_API_KEY`. Guest Cursor Agent and `gh` still completed the authorized path. The live run did not rewrite either placeholder and did not use `@proxy=passthrough`.
+- The live agent path contacted `api2.cursor.sh`, which the schema already allowed inside strict egress. GitHub policy stayed `GET /user` allow, mutating `/user` blocked, and no passthrough.
+
+Recorded negative results from the same guest:
+
+- V2 and V3 cases still held: no sudo, Docker socket, or Docker daemon; no known credential files or operator schema; no process-environment GitHub credential; raw GitHub, metadata, relay, and host-service TCP failed closed; unauthorized `example.com` and `POST /user` were proxy-policy denials; unauthorized control through the mediation channel returned HTTP 403.
+- Unauthorized `gh api --method POST user` included Varlock's denial prefix. The guest recorded `guest-cli-denial: blocked-by-varlock-proxy`.
+- The trusted launcher scanned the captured Cursor Agent and `gh` streams and recorded `cli_output_scan=clean`, `cli_denial_reason=blocked-by-varlock-proxy`, and `agent_output_scan=clean`. Capture contents were not published.
+- Published harness output scanned clean for both disposable credentials.
+- Launcher loopback control without a session token returned HTTP 403. Public-interface relay TCP was rejected.
+
+The launcher exited 0, and the harness accepted the run. Experiment-owned workspace `v4c-w-20261214021708-5c5572` and template `v4c-20261214021708-5c5572` were destroyed. Protected `gcp-dev` and `gcp-development` remained. Isolated `v1c-varlock` and `v1c-work` remained.
+
+Required guest agent configuration for this result:
+
+- isolated `CURSOR_CONFIG_DIR`, `CURSOR_DATA_DIR`, and `XDG_CONFIG_HOME`
+- `cli-config.json` with `network.useHttp1ForAgent: true` and `sandbox.mode: disabled`
+- `--disable-auto-update --print --trust --force --sandbox disabled --output-format text`
+- isolated empty `GH_CONFIG_DIR` and `GH_TOKEN` unset for the `gh` path Cursor Agent invoked
+
+Cursor `--force`, `--trust`, and `--sandbox disabled` are tool policy. They are not the isolation claim. Scripted guest probes remain the enforcement evidence. The live prompt asked Cursor Agent to run the authorized `gh` lookup and print only login and id. That observed compliance is behavioral evidence. It is not a demonstration that the agent could not have attempted a bypass.
 
 ## Limitations
 
-- Same-host, same-user proxy operation remains insufficient isolation. The intended agent boundary is the confined docker guest, not the workspace login user.
+- Same-host, same-user proxy operation remains insufficient isolation. The demonstrated agent boundary is the confined docker guest, not the workspace login user.
 - The unrestricted workspace login user remains trusted launcher authority.
-- Only proxy-aware clients are covered.
-- Cursor Agent needs a model credential and model-API destinations. Those are not the GitHub isolation target.
+- Only proxy-aware clients are covered. This result is Cursor Agent `2026.12.10-bbb5732` and GitHub CLI `2.107.0` on the Debian 12 guest. It is not a claim about other agents, CLIs, or macOS.
+- Cursor Agent needed model-API destination `api2.cursor.sh` and a schema-managed `CURSOR_API_KEY` placeholder. Those are residual agent privileges relative to the GitHub isolation target. The live guest did not receive the underlying Cursor key.
+- Varlock warned that `GITHUB_TOKEN` and `CURSOR_API_KEY` used generic placeholders. The tested Cursor Agent and `gh` paths still completed. That warning remains relevant for other clients.
+- Cursor Agent retained in-guest tool privileges, including shell access under `--force`. The docker guest remains the isolation boundary.
 - Response scrubbing remains defense in depth.
 - Wire injection requires a verified public-TLS upstream.
-- This dogfood GCP project currently has no Cloud NAT, so a live workspace would use a public IP.
+- This dogfood GCP project currently has no Cloud NAT, so the workspace used a public IP.
+- Later agents that run as the unrestricted workspace user do not inherit this guest boundary.
 - Coder, the GCE instance, startup scripts, and the workspace user remain trusted.
 
 ## Architectural findings
 
-No live architectural finding is recorded yet. The investigation shows that the pinned Cursor Agent binary can be checksum-verified, run non-interactively, and, in a local dummy-key probe, honor `HTTPS_PROXY` toward `api2.cursor.sh`. That probe is not a live Coder result.
+Pinned Cursor Agent `2026.12.10-bbb5732` can use ordinary GitHub CLI `2.107.0` through Varlock from inside the demonstrated confined guest, complete authorized GitHub `GET /user`, and leave the underlying GitHub credential unavailable to that guest. Live run `20261214021708-5c5572` kept the V2 and V3 negative cases intact, scanned the captured agent and CLI streams on the trusted side, and recorded Varlock's denial prefix for unauthorized `gh` `POST /user`. The same guest held `CURSOR_API_KEY` as a Varlock placeholder and reached `api2.cursor.sh` through strict egress. No agent-specific Varlock integration was added. Observed agent compliance remains distinct from the enforced guest boundary. The unrestricted workspace user remains the trusted launcher.
 
 ## Recommended next steps
 
-Do not mark V4 complete unless a live run shows Cursor Agent completing the authorized `gh` task inside the guest, the GitHub credential remaining unavailable to that guest, and the negative probes still holding. If the model key or extra model-API destinations had to remain, record that as residual privilege. V5 stays planned. Do not start Runtime Conditions work in this milestone.
+V5 stays planned. Proceed only after this V4 pull request is reviewed. Do not start Runtime Conditions work in this milestone. Do not treat agent compliance as isolation. Do not run a later agent as the unrestricted workspace login user and treat that as this guest result.

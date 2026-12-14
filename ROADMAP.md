@@ -22,12 +22,12 @@ This roadmap does not implement Varlock, Coder, Runtime Conditions, or PADE beha
 | [V1](#v1--varlock-operation-in-a-coder-environment) | `COMPLETE` | Can the currently released Varlock credential proxy operate successfully within infrastructure provisioned by Coder? |
 | [V2](#v2--agent-credential-trust-boundary) | `COMPLETE` | Can an agent exercise authorized operations through Varlock without obtaining the underlying credential or bypassing the intended enforcement boundary? |
 | [V3](#v3--ordinary-cli-fulfillment) | `COMPLETE` | Can existing command-line tools exercise authorized capabilities through Varlock without application-specific changes? |
-| [V4](#v4--ai-agent-consumption) | `IN PROGRESS` | Can an existing AI coding agent use ordinary CLI tooling through the established Varlock credential mediation boundary? |
+| [V4](#v4--ai-agent-consumption) | `COMPLETE` | Can an existing AI coding agent use ordinary CLI tooling through the established Varlock credential mediation boundary? |
 | [V5](#v5--runtime-conditions-interoperability) | `PLANNED` | Can validated Runtime Conditions demand drive Varlock-mediated fulfillment in a Coder environment? |
 | [V6](#v6--reusable-coder-integration) | `PLANNED` | Which components, if any, warrant reusable Coder modules? |
 | [V7](#v7--remote-proxy-and-workload-identity) | `PLANNED` | Can a remotely deployed Varlock credential proxy authenticate workloads using their existing runtime identity rather than shared broker credentials? |
 
-V0 is `COMPLETE` and merged. V1 is `COMPLETE` and merged: a fresh Coder workspace installed pinned Varlock `1.26.0`, a controlled `curl` workload exercised the credential proxy, and owned resources were cleaned up. V1 is compatibility evidence, not an isolation claim. V2 is `COMPLETE` and merged. Focused live run `20261213212247-2d4605` demonstrated the corrected fail-closed launcher gate and HTTP 403 control-plane denial from a confined docker guest. Historical runs, including `20261213052411-2fa6e7`, remain preserved. V3 is `COMPLETE` and merged. Focused live run `20261213234508-bb4a73` ran pinned GitHub CLI `2.107.0` inside that confined guest, completed authorized `gh api user` through Varlock, scanned the captured CLI streams on the trusted side, and kept the V2 negative cases intact. Historical run `20261213224922-42db9a` is preserved. V4 is `IN PROGRESS`. The Cursor Agent investigation and confined-guest harness exist. No live V4 run has been recorded yet, so agent consumption is not claimed.
+V0 is `COMPLETE` and merged. V1 is `COMPLETE` and merged: a fresh Coder workspace installed pinned Varlock `1.26.0`, a controlled `curl` workload exercised the credential proxy, and owned resources were cleaned up. V1 is compatibility evidence, not an isolation claim. V2 is `COMPLETE` and merged. Focused live run `20261213212247-2d4605` demonstrated the corrected fail-closed launcher gate and HTTP 403 control-plane denial from a confined docker guest. Historical runs, including `20261213052411-2fa6e7`, remain preserved. V3 is `COMPLETE` and merged. Focused live run `20261213234508-bb4a73` ran pinned GitHub CLI `2.107.0` inside that confined guest, completed authorized `gh api user` through Varlock, scanned the captured CLI streams on the trusted side, and kept the V2 negative cases intact. Historical run `20261213224922-42db9a` is preserved. V4 is `COMPLETE`. Live run `20261214021708-5c5572` ran pinned Cursor Agent `2026.12.10-bbb5732` inside the confined guest, completed the authorized GitHub CLI lookup through Varlock, kept guest `GITHUB_TOKEN` and `CURSOR_API_KEY` as placeholders, scanned the captured agent and CLI streams on the trusted side, and kept the V2 and V3 negative cases intact. Cursor Agent still needed model-API destination `api2.cursor.sh` and in-guest tool privileges. Observed agent compliance is not the isolation claim.
 
 ## Governing principles
 
@@ -373,7 +373,7 @@ Experiment 003 recorded that gate in focused live run `20261213234508-bb4a73`. P
 
 ## V4 — AI agent consumption
 
-**Status:** `IN PROGRESS`
+**Status:** `COMPLETE`
 
 ### Architectural question
 
@@ -434,7 +434,7 @@ The project’s longer-term question is whether agents in Coder environments can
 
 Proceed to V5 only if an existing agent can complete the authorized task through the established boundary, or if the experiment records a demonstrated limitation and a reviewed decision about whether optional Runtime Conditions work can still proceed.
 
-Experiment 004 has started from merged `main`. The Cursor Agent investigation records pin `2026.12.10-bbb5732` and the observed `api2.cursor.sh` destination. The confined-guest harness is implemented. Live Coder, GCP, GitHub, and Cursor Agent use still requires explicit operator approval. No live V4 run has been recorded, so this milestone is not complete.
+Experiment 004 recorded live run `20261214021708-5c5572`. Confined-guest Cursor Agent `2026.12.10-bbb5732` completed authorized `gh api user` through Varlock. Guest `GITHUB_TOKEN` remained a placeholder, the trusted-side agent and CLI scans were clean, unauthorized `gh` `POST /user` was denied with Varlock's denial prefix, and the V2 and V3 negative cases still held. Guest `CURSOR_API_KEY` also remained a placeholder. Residual agent privilege includes model-API destination `api2.cursor.sh` and in-guest tool policy under Cursor `--force`, `--trust`, and `--sandbox disabled`. Observed agent compliance is behavioral evidence. The confined guest remains the enforcement boundary. V5 stays planned.
 
 ---
 

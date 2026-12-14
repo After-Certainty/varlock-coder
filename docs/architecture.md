@@ -164,7 +164,7 @@ These remain questions until experiments produce evidence:
 5. Which ordinary CLIs honor the proxy and CA environment on the chosen workspace OS? Experiment 003 recorded that pinned GitHub CLI `2.107.0` honored the injected proxy and CA environment inside the Debian 12 confined guest and completed authorized `gh api user`. That result is one CLI on one workspace OS. It is not a catalog of other CLIs, and it is not a macOS result.
 6. How should early experiments handle Varlock’s public-TLS injection requirement if they use controlled local APIs?
 7. Which trusted components must remain outside the agent boundary: proxy process, schema, session CA, plugin caches, operator policy files, and Coder agent material?
-8. Can an existing AI coding agent use ordinary CLI tooling through the same boundary without agent-specific Varlock changes? Experiment 004 has started. No live agent result is recorded yet.
+8. Can an existing AI coding agent use ordinary CLI tooling through the same boundary without agent-specific Varlock changes? Experiment 004 recorded that pinned Cursor Agent `2026.12.10-bbb5732` completed authorized `gh api user` inside the Debian 12 confined guest. That result is one agent on one workspace OS. It is not a catalog of other agents.
 9. Can validated Runtime Conditions demand later drive operator-owned Varlock configuration without putting concrete credentials or unnecessary platform identities into portable demand?
 10. Does current Runtime Conditions vocabulary need a portable way to express non-exportable or identity-based authentication, as already noted as an open question by the rc-demos Varlock demonstration?
 11. Can a remotely deployed proxy later authenticate workloads with existing runtime identity rather than a shared broker token? That depends on upstream Varlock capabilities and must not be implemented speculatively.
@@ -175,9 +175,10 @@ These remain questions until experiments produce evidence:
 This repository does not currently claim:
 
 - that any ordinary CLI other than the tested GitHub CLI `2.107.0` guest path is proxy-compatible in this environment
-- that an AI agent can complete authorized API work through the mediation boundary
+- that any AI agent other than the tested Cursor Agent `2026.12.10-bbb5732` guest path can complete authorized API work through the mediation boundary
+- that observed agent compliance is the same thing as enforced isolation
 - that Runtime Conditions demand can drive Varlock fulfillment here
 - that a remote proxy can authenticate Coder or Cursor Cloud Agent identity
 - that an unrestricted workspace login user is isolated from credentials
 
-Those claims require later milestone evidence. V1 recorded Varlock proxy compatibility in Coder. V2 recorded confined-guest credential unavailability for the tested docker guest only. V3 recorded GitHub CLI fulfillment inside that guest only. V4 has started and has not recorded a live agent result.
+Those claims require later milestone evidence. V1 recorded Varlock proxy compatibility in Coder. V2 recorded confined-guest credential unavailability for the tested docker guest only. V3 recorded GitHub CLI fulfillment inside that guest only. V4 recorded Cursor Agent consumption inside that guest only.

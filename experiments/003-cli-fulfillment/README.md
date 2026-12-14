@@ -204,4 +204,4 @@ Pinned GitHub CLI `2.107.0` can exercise authorized GitHub `GET /user` through V
 
 ## Recommended next steps
 
-V4 may proceed only if later agent processes run inside the confined guest and use ordinary CLI tooling through that boundary. Do not treat this CLI result as agent consumption. Do not start V4 from an unrestricted workspace login user.
+V4 recorded confined-guest Cursor Agent consumption in live run `20261214021708-5c5572`. Do not treat this CLI result as that agent result. Do not start a later agent from an unrestricted workspace login user. V5 stays planned.
