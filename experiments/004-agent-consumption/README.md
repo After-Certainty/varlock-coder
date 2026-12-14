@@ -179,7 +179,27 @@ The corrected gate now requires:
 - rejection of a successful agent response that has no CLI invocation
 - fail-closed handling of symlinked capture paths and capture cleanup errors
 
-A focused live run of that corrected gate has not been recorded yet.
+Focused live run `20261214030336-e13661` exercised that corrected gate in a fresh Debian 12 GCE workspace. At that execution, Cursor Agent installer `2026.12.10-bbb5732`, GitHub CLI `v2.107.0`, and Varlock CLI `varlock@1.26.0` remained current. The workspace reported Varlock `1.26.0`. The guest reported `gh version 2.107.0 (2026-12-10)` and Cursor Agent `2026.12.10-bbb5732`. Cursor Agent again ran inside the confined docker guest.
+
+Recorded positive results from the corrected gate:
+
+- Confined-guest Cursor Agent completed the authorized GitHub CLI lookup through Varlock. Sanitized agent result: login `ksteffe`, id `43043`.
+- The trusted scanner recorded `github-agent-tool: login=ksteffe id=43043`, `agent_cli_invocation=gh-api-user`, `agent_cli_result=corroborated`, and `cli_capture_path=launcher`.
+- Guest `GITHUB_TOKEN` and `CURSOR_API_KEY` remained Varlock placeholders.
+- The trusted launcher recorded `cli_capture_relay=ready` before the guest ran.
+- Proxy summary: `req=68 matched=66 blocked=4`.
+- Varlock again warned that both guest secrets used generic placeholders. The tested paths still completed. The live run did not use `@proxy=passthrough`.
+- The live agent path contacted `api2.cursor.sh` inside strict egress. GitHub policy stayed `GET /user` allow, mutating `/user` blocked, and no passthrough.
+
+Recorded negative results from the same guest:
+
+- V2 and V3 cases still held: no sudo, Docker socket, or Docker daemon; no known credential files or operator schema; no process-environment GitHub credential; raw GitHub, metadata, relay, and host-service TCP failed closed; unauthorized `example.com` and `POST /user` were proxy-policy denials; unauthorized control through the mediation channel returned HTTP 403.
+- Unauthorized `gh api --method POST user` included Varlock's denial prefix. The guest recorded `guest-cli-denial: blocked-by-varlock-proxy`.
+- The trusted launcher scanned the launcher-private copies of the agent streams and the authorized and unauthorized `gh` streams. It recorded `cli_output_scan=clean`, `cli_denial_reason=blocked-by-varlock-proxy`, and `agent_output_scan=clean`. Capture contents were not published.
+- Published harness output scanned clean for both disposable credentials.
+- Launcher loopback control without a session token returned HTTP 403. Public-interface relay TCP was rejected.
+
+The launcher exited 0. Experiment-owned workspace `v4c-w-20261214030336-e13661` and template `v4c-20261214030336-e13661` were destroyed. Protected `gcp-dev` and `gcp-development` remained. Isolated `v1c-varlock` and `v1c-work` remained.
 
 Required guest agent configuration for this result:
 
@@ -206,8 +226,8 @@ Cursor `--force`, `--trust`, and `--sandbox disabled` are tool policy. They are 
 
 ## Architectural findings
 
-Historical live run `20261214021708-5c5572` is preserved as encouraging evidence. It is not sufficient to establish ordinary CLI consumption by Cursor Agent, because the earlier gate did not corroborate a real `gh` invocation or retain launcher-owned copies of the tool streams. The corrected harness records those facts without widening the GitHub allowlist or adding Cursor-specific Varlock integration. A focused live run is still required before that architectural claim is recorded.
+Focused live run `20261214030336-e13661` recorded ordinary CLI consumption by confined-guest Cursor Agent under the corrected gate. The guest used pinned GitHub CLI through Varlock, the trusted launcher corroborated that authorized `gh api user` invocation against the agent identity, and the scanned streams were launcher-private copies. Historical run `20261214021708-5c5572` remains preserved and is not rewritten as this gate. The GitHub allowlist was not widened, and no Cursor-specific Varlock integration was added. Observed agent compliance remains behavioral evidence. The confined guest remains the enforcement boundary.
 
 ## Recommended next steps
 
-Do not mark V4 complete until a focused live run passes the corrected gate. Preserve historical run `20261214021708-5c5572`. V5 stays planned. Do not start Runtime Conditions work in this milestone. Do not treat agent compliance as isolation.
+Preserve both live runs. V5 stays planned. Do not start Runtime Conditions work in this milestone. Do not treat agent compliance as isolation. Do not start V5 from an unmerged V4 pull request.
