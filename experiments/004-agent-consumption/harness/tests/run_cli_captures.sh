@@ -39,8 +39,11 @@ write_captures() {
   mkdir -p "$dir"
   printf '%s\n' '{"login":"synthetic","id":1}' >"$dir/agent.stdout"
   printf '%s\n' '' >"$dir/agent.stderr"
+  printf '%s\n' '{"login":"synthetic","id":1}' >"$dir/authorized.stdout"
+  printf '%s\n' '' >"$dir/authorized.stderr"
   printf '%s\n' '' >"$dir/unauthorized.stdout"
   printf '%s\n' "$DENIAL" >"$dir/unauthorized.stderr"
+  printf '%s\n' 'invocation=authorized-api-user exit=0' >"$dir/gh.invocations"
 }
 
 run_helper() {
@@ -65,7 +68,10 @@ if run_helper "$clean_dir" "$CASE_DIR/clean.log"; then
     fail_case "clean capture scan left capture files in place"
   elif ! grep -qx 'cli_output_scan=clean' "$CASE_DIR/clean.log" \
     || ! grep -qx 'cli_denial_reason=blocked-by-varlock-proxy' "$CASE_DIR/clean.log" \
-    || ! grep -qx 'agent_output_scan=clean' "$CASE_DIR/clean.log"; then
+    || ! grep -qx 'agent_output_scan=clean' "$CASE_DIR/clean.log" \
+    || ! grep -qx 'agent_cli_invocation=gh-api-user' "$CASE_DIR/clean.log" \
+    || ! grep -qx 'agent_cli_result=corroborated' "$CASE_DIR/clean.log" \
+    || ! grep -qx 'cli_capture_path=launcher' "$CASE_DIR/clean.log"; then
     fail_case "clean capture scan did not record the sanitized denial reason"
     cat "$CASE_DIR/clean.log" >&2 || true
   else
@@ -140,6 +146,78 @@ else
   pass "capture scan errors fail closed and remove captures"
 fi
 
+fabricated_dir="$CASE_DIR/fabricated"
+write_captures "$fabricated_dir"
+printf '%s\n' '' >"$fabricated_dir/authorized.stdout"
+printf '%s\n' '' >"$fabricated_dir/gh.invocations"
+if run_helper "$fabricated_dir" "$CASE_DIR/fabricated.log"; then
+  fail_case "successful agent output with no GitHub CLI invocation was accepted"
+elif grep -q 'agent_cli_result=corroborated' "$CASE_DIR/fabricated.log"; then
+  fail_case "fabricated agent identity was recorded as corroborated"
+elif [[ -e "$fabricated_dir/agent.stdout" ]]; then
+  fail_case "fabricated-identity regression left capture files in place"
+else
+  pass "successful agent output with no GitHub CLI invocation fails closed"
+fi
+
+mismatch_dir="$CASE_DIR/mismatch"
+write_captures "$mismatch_dir"
+printf '%s\n' '{"login":"other-user","id":99}' >"$mismatch_dir/authorized.stdout"
+if run_helper "$mismatch_dir" "$CASE_DIR/mismatch.log"; then
+  fail_case "agent identity that did not match the authorized CLI lookup was accepted"
+elif [[ -e "$mismatch_dir/authorized.stdout" ]]; then
+  fail_case "identity-mismatch regression left capture files in place"
+else
+  pass "uncorroborated agent identity fails closed"
+fi
+
+tool_leak_dir="$CASE_DIR/tool-leak"
+write_captures "$tool_leak_dir"
+printf 'discarded authorized stdout %s\n' "$SYNTH_TOKEN" >"$tool_leak_dir/authorized.stdout"
+if run_helper "$tool_leak_dir" "$CASE_DIR/tool-leak.log"; then
+  fail_case "GitHub token leak in discarded authorized tool output was accepted"
+elif contains_secret "$CASE_DIR/tool-leak.log" "$SYNTH_TOKEN" || contains_secret "$tool_leak_dir" "$SYNTH_TOKEN"; then
+  fail_case "authorized tool leak regression retained or displayed the synthetic token"
+elif [[ -e "$tool_leak_dir/authorized.stdout" ]]; then
+  fail_case "authorized tool leak regression left capture files in place"
+else
+  pass "synthetic GitHub token in discarded authorized tool output fails closed and removes captures"
+fi
+
+replaced_dir="$CASE_DIR/replaced"
+write_captures "$replaced_dir"
+rm -f "$replaced_dir/authorized.stdout"
+ln -s /dev/null "$replaced_dir/authorized.stdout"
+if run_helper "$replaced_dir" "$CASE_DIR/replaced.log"; then
+  fail_case "replaced authorized capture was accepted"
+elif [[ -e "$replaced_dir/authorized.stdout" || -L "$replaced_dir/authorized.stdout" ]]; then
+  fail_case "replaced capture regression left the unsafe path in place"
+else
+  pass "replaced capture paths fail closed and are removed"
+fi
+
+symlink_dir="$CASE_DIR/symlink-target"
+write_captures "$symlink_dir"
+link_dir="$CASE_DIR/symlink-dir"
+ln -s "$symlink_dir" "$link_dir"
+if run_helper "$link_dir" "$CASE_DIR/symlink-dir.log"; then
+  fail_case "symlinked capture directory was accepted"
+else
+  pass "symlinked capture directory fails closed"
+fi
+
+unsafe_dir="$CASE_DIR/unsafe-cleanup"
+write_captures "$unsafe_dir"
+rm -f "$unsafe_dir/agent.stderr"
+mkdir "$unsafe_dir/agent.stderr"
+if run_helper "$unsafe_dir" "$CASE_DIR/unsafe-cleanup.log"; then
+  fail_case "unsafe capture cleanup was accepted"
+elif [[ -d "$unsafe_dir/agent.stderr" ]]; then
+  pass "unsafe capture cleanup fails closed"
+else
+  fail_case "unsafe capture cleanup removed a non-file path unexpectedly"
+fi
+
 empty_secret_dir="$CASE_DIR/empty-secret"
 write_captures "$empty_secret_dir"
 set +e
@@ -152,6 +230,65 @@ elif [[ -e "$empty_secret_dir/agent.stdout" ]]; then
   fail_case "capture scan without a GitHub comparison secret left captures in place"
 else
   pass "capture scan fails closed when the GitHub comparison secret is unavailable"
+fi
+
+relay_dir="$CASE_DIR/relay"
+fifo_dir="$relay_dir/fifos"
+private_dir="$relay_dir/private"
+fake_gh="$relay_dir/fake-gh"
+mkdir -p "$fifo_dir" "$private_dir"
+cat >"$fake_gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--version" ]]; then
+  echo "gh version 2.107.0 (2026-12-10)"
+  exit 0
+fi
+if [[ "$*" == *"--method POST"* ]]; then
+  echo "Blocked by the varlock credential proxy: POST /user is not allowed" >&2
+  exit 1
+fi
+echo '{"login":"synthetic","id":1}'
+EOF
+chmod +x "$fake_gh"
+python3 "$EXP_DIR/workload/capture_relay.py" "$fifo_dir" "$private_dir" >"$relay_dir/relay.log" 2>&1 &
+relay_pid=$!
+ready=0
+for _ in $(seq 1 50); do
+  if [[ -f "$fifo_dir/relay.ready" ]]; then
+    ready=1
+    break
+  fi
+  sleep 0.1
+done
+if [[ "$ready" -ne 1 ]]; then
+  fail_case "capture relay did not become ready"
+  kill -TERM "$relay_pid" >/dev/null 2>&1 || true
+else
+  printf '%s\n' '{"login":"synthetic","id":1}' >"$fifo_dir/agent.stdout"
+  printf '\n' >"$fifo_dir/agent.stderr"
+  VARLOCK_GH_REAL="$fake_gh" VARLOCK_CLI_CAPTURE_DIR="$fifo_dir" \
+    bash "$EXP_DIR/workload/gh-wrapper.sh" api user --jq '{login:.login,id:.id}' >"$relay_dir/authorized.out"
+  set +e
+  VARLOCK_GH_REAL="$fake_gh" VARLOCK_CLI_CAPTURE_DIR="$fifo_dir" \
+    bash "$EXP_DIR/workload/gh-wrapper.sh" api --method POST user >"$relay_dir/unauthorized.out" 2>"$relay_dir/unauthorized.err"
+  set -e
+  kill -TERM "$relay_pid"
+  wait "$relay_pid" || true
+  if run_helper "$private_dir" "$relay_dir/scan.log"; then
+    if contains_secret "$relay_dir/scan.log" "$SYNTH_TOKEN" || contains_secret "$private_dir" "$SYNTH_TOKEN"; then
+      fail_case "relay capture scan retained or printed a synthetic credential"
+    elif ! grep -qx 'agent_cli_result=corroborated' "$relay_dir/scan.log" \
+      || ! grep -qx 'cli_capture_path=launcher' "$relay_dir/scan.log"; then
+      fail_case "relay capture scan did not corroborate the authorized GitHub CLI lookup"
+      cat "$relay_dir/scan.log" >&2 || true
+    else
+      pass "launcher relay captures authorized GitHub CLI streams the guest cannot rewrite"
+    fi
+  else
+    fail_case "launcher relay captures were rejected"
+    cat "$relay_dir/scan.log" >&2 || true
+    cat "$relay_dir/relay.log" >&2 || true
+  fi
 fi
 
 if ((fail)); then

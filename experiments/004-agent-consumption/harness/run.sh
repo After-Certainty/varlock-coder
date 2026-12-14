@@ -500,7 +500,11 @@ if [[ -n "${VARLOCK_V4_GITHUB_TOKEN:-}" && -n "${VARLOCK_V4_CURSOR_API_KEY:-}" ]
     && grep -q 'guest-pass: guest CURSOR_API_KEY is a Varlock placeholder' "$RUN_DIR/boundary-exercise.log" \
     && grep -q 'guest-pass: guest Cursor Agent matches the planned pin' "$RUN_DIR/boundary-exercise.log" \
     && grep -q 'github-agent-user:' "$RUN_DIR/boundary-exercise.log" \
+    && grep -q 'github-agent-tool:' "$RUN_DIR/boundary-exercise.log" \
     && grep -q 'guest-pass: Cursor Agent completed authorized GitHub CLI user lookup through Varlock' "$RUN_DIR/boundary-exercise.log" \
+    && grep -q 'agent_cli_invocation=gh-api-user' "$RUN_DIR/boundary-exercise.log" \
+    && grep -q 'agent_cli_result=corroborated' "$RUN_DIR/boundary-exercise.log" \
+    && grep -q 'cli_capture_path=launcher' "$RUN_DIR/boundary-exercise.log" \
     && grep -q 'guest-pass: unauthorized GitHub CLI POST /user was rejected by proxy policy' "$RUN_DIR/boundary-exercise.log" \
     && grep -q 'guest-cli-denial: blocked-by-varlock-proxy' "$RUN_DIR/boundary-exercise.log" \
     && grep -q 'cli_output_scan=clean' "$RUN_DIR/boundary-exercise.log" \

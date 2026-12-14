@@ -4,6 +4,7 @@
 FROM debian:bookworm-slim
 COPY gh-pin.sh /tmp/gh-pin.sh
 COPY cursor-pin.sh /tmp/cursor-pin.sh
+COPY gh-wrapper.sh /tmp/gh-wrapper.sh
 RUN apt-get update \
   && apt-get install -y --no-install-recommends bash ca-certificates curl python3 \
   && . /tmp/gh-pin.sh \
@@ -18,7 +19,10 @@ RUN apt-get update \
   && grep " ${GH_ARCHIVE}\$" "/tmp/${GH_CHECKSUMS}" | grep -q "^${GH_SHA256} " \
   && printf '%s  %s\n' "$GH_SHA256" "/tmp/${GH_ARCHIVE}" | sha256sum --check --status \
   && tar -xzf "/tmp/${GH_ARCHIVE}" -C /tmp \
-  && install -m 0755 "/tmp/gh_${GH_VERSION}_linux_amd64/bin/gh" /usr/local/bin/gh \
+  && mkdir -p /usr/local/libexec \
+  && install -m 0755 "/tmp/gh_${GH_VERSION}_linux_amd64/bin/gh" /usr/local/libexec/varlock-gh \
+  && install -m 0755 /tmp/gh-wrapper.sh /usr/local/bin/gh \
+  && /usr/local/libexec/varlock-gh --version \
   && /usr/local/bin/gh --version \
   && . /tmp/cursor-pin.sh \
   && curl --proto '=https' --proto-redir '=https' --fail --silent --show-error --location \
@@ -40,5 +44,5 @@ RUN apt-get update \
   && ln -sfn /opt/cursor-agent/cursor-agent /usr/local/bin/cursor-agent \
   && ln -sfn /opt/cursor-agent/cursor-agent /usr/local/bin/agent \
   && /usr/local/bin/cursor-agent --disable-auto-update --version \
-  && rm -rf /tmp/gh-pin.sh /tmp/cursor-pin.sh /tmp/gh_* /tmp/"${GH_ARCHIVE}" /tmp/"${GH_CHECKSUMS}" \
+  && rm -rf /tmp/gh-pin.sh /tmp/cursor-pin.sh /tmp/gh-wrapper.sh /tmp/gh_* /tmp/"${GH_ARCHIVE}" /tmp/"${GH_CHECKSUMS}" \
     /tmp/"${CURSOR_AGENT_ARCHIVE}" /tmp/"${CURSOR_AGENT_ARCHIVE}.sha256" /var/lib/apt/lists/*

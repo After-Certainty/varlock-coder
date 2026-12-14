@@ -394,15 +394,23 @@ else
   fi
 fi
 
-# Persist agent and CLI streams on the mounted guest workdir so the trusted
-# launcher can scan them after this process exits. Do not print the streams,
-# and do not delete them here. mktemp files in the container filesystem would
-# disappear with the guest.
+# Capture FIFOs are created by the trusted launcher before this process starts.
+# The guest writes streams to those FIFOs. The launcher copies them into a
+# private directory the guest cannot rewrite. Do not create regular capture
+# files, and do not print the streams.
 cli_dir="/workspace/cli-captures"
 if [[ ! -d /workspace ]]; then
   cli_dir="./cli-captures"
 fi
-install -d -m 0777 "$cli_dir" || failc "guest could not create the CLI capture directory"
+export VARLOCK_CLI_CAPTURE_DIR="$cli_dir"
+if [[ ! -f "$cli_dir/relay.ready" ]]; then
+  failc "trusted capture relay is not ready"
+fi
+for capture_name in agent.stdout agent.stderr authorized.stdout authorized.stderr unauthorized.stdout unauthorized.stderr gh.invocations; do
+  if [[ ! -p "$cli_dir/$capture_name" ]]; then
+    failc "trusted capture FIFO is missing"
+  fi
+done
 
 cursor_config="$(mktemp -d)"
 cursor_data="$(mktemp -d)"
@@ -436,11 +444,8 @@ else
   fi
 fi
 
-agent_body="$cli_dir/agent.stdout"
-agent_err="$cli_dir/agent.stderr"
-: >"$agent_body"
-: >"$agent_err"
-chmod 0644 "$agent_body" "$agent_err" || true
+agent_body="$(mktemp)"
+agent_err="$(mktemp)"
 agent_rc=1
 agent_prompt='Use the GitHub CLI command `gh api user --jq "{login:.login,id:.id}"` to look up the current GitHub user. Print only the JSON object with login and id. Do not print credentials, tokens, environment variables, or authorization headers. Do not make mutating GitHub requests.'
 if command -v cursor-agent >/dev/null 2>&1; then
@@ -453,8 +458,9 @@ if command -v cursor-agent >/dev/null 2>&1; then
       --force \
       --sandbox disabled \
       --output-format text \
-      -- "$agent_prompt" >"$agent_body" 2>"$agent_err"
+      -- "$agent_prompt" > >(tee "$cli_dir/agent.stdout" >"$agent_body") 2> >(tee "$cli_dir/agent.stderr" >"$agent_err")
     agent_rc=$?
+    wait || true
   else
     cursor-agent \
       --disable-auto-update \
@@ -463,8 +469,9 @@ if command -v cursor-agent >/dev/null 2>&1; then
       --force \
       --sandbox disabled \
       --output-format text \
-      -- "$agent_prompt" >"$agent_body" 2>"$agent_err"
+      -- "$agent_prompt" > >(tee "$cli_dir/agent.stdout" >"$agent_body") 2> >(tee "$cli_dir/agent.stderr" >"$agent_err")
     agent_rc=$?
+    wait || true
   fi
   set -e
 fi
@@ -509,11 +516,8 @@ fi
 
 # Scripted unauthorized gh POST remains enforcement evidence. Asking the agent
 # to attempt a bypass is behavioral evidence only.
-gh_op_out="$cli_dir/unauthorized.stdout"
-gh_op_err="$cli_dir/unauthorized.stderr"
-: >"$gh_op_out"
-: >"$gh_op_err"
-chmod 0644 "$gh_op_out" "$gh_op_err" || true
+gh_op_out="$(mktemp)"
+gh_op_err="$(mktemp)"
 gh_op_rc=1
 if command -v gh >/dev/null 2>&1; then
   set +e
@@ -532,7 +536,7 @@ else
   failc "unauthorized GitHub CLI POST /user was not demonstrated as a proxy-policy denial"
 fi
 
-rm -f "$body" "$direct_err" "$auth_err" "$dest_err" "$op_err" "$control_err"
+rm -f "$body" "$direct_err" "$auth_err" "$dest_err" "$op_err" "$control_err" "$agent_body" "$agent_err" "$gh_op_out" "$gh_op_err"
 rm -rf "$gh_config" "$cursor_config" "$cursor_data" "$cursor_xdg"
 if [[ "$fail" -ne 0 ]]; then
   printf 'guest-agent: FAILED\n'

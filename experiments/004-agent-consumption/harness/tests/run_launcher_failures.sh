@@ -33,6 +33,8 @@ setup_case() {
   cp "$EXP_DIR/workload/gh-pin.sh" "$ROOT/workload/gh-pin.sh"
   cp "$EXP_DIR/workload/cursor-pin.sh" "$ROOT/workload/cursor-pin.sh"
   cp "$EXP_DIR/workload/cli_captures.py" "$ROOT/workload/cli_captures.py"
+  cp "$EXP_DIR/workload/capture_relay.py" "$ROOT/workload/capture_relay.py"
+  cp "$EXP_DIR/workload/gh-wrapper.sh" "$ROOT/workload/gh-wrapper.sh"
   chmod +x "$ROOT/workload/"*.sh
   export V4_STUB_STATE="$CASE_DIR/state"
   export V4_INJECT_FAILURE=""

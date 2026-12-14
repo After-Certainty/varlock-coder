@@ -21,6 +21,8 @@ relay_pid=""
 relay_job_pid=""
 host_service_pid=""
 watcher_pid=""
+capture_relay_pid=""
+capture_private_dir=""
 
 run_limited() {
   local seconds="$1"
@@ -94,8 +96,18 @@ stop_host_service() {
   rm -f /tmp/v4-host-service.pid /tmp/v4-host-service.port
 }
 
+stop_capture_relay() {
+  local pid="${capture_relay_pid:-}"
+  if [[ -n "$pid" ]]; then
+    kill -TERM "$pid" >/dev/null 2>&1 || true
+    wait "$pid" >/dev/null 2>&1 || true
+  fi
+  capture_relay_pid=""
+}
+
 cleanup_boundary() {
   stop_pid "${watcher_pid:-}"
+  stop_capture_relay
   stop_host_service
   stop_relay
   return 0
@@ -335,10 +347,9 @@ prepare_guest_workdir() {
   local dest="$1"
   install -d -m 0755 "$dest" || return 1
   install -m 0755 "$ROOT/workload/guest-boundary.sh" "$dest/guest-boundary.sh" || return 1
-  # The guest writes Cursor Agent and CLI captures here. The trusted
-  # launcher scans and deletes them after the guest exits. Mode 0777 lets
-  # the container user create files; the launcher still reads them without
-  # receiving contents into the published log.
+  # The guest writes Cursor Agent and CLI streams to launcher-created FIFOs
+  # in this directory. The trusted launcher copies those streams into a
+  # private directory the guest cannot rewrite, then scans that private copy.
   install -d -m 0777 "$dest/cli-captures" || return 1
   # Keep schema and launcher state out of the docker cwd mount.
   if [[ -e "$dest/.env.schema" || -e "$dest/.env" ]]; then
@@ -347,28 +358,56 @@ prepare_guest_workdir() {
   fi
 }
 
-scan_guest_cli_captures() {
+start_capture_relay() {
   local guest_dir="$1"
+  local helper="$ROOT/workload/capture_relay.py"
+  local i
+  if [[ ! -f "$helper" ]]; then
+    echo "isolation-limitation: trusted capture relay is missing"
+    return 1
+  fi
+  capture_private_dir="$(mktemp -d /tmp/v4-cli-private.XXXXXX)" || return 1
+  chmod 700 "$capture_private_dir" || return 1
+  python3 "$helper" "$guest_dir/cli-captures" "$capture_private_dir" >/tmp/v4-cli-relay.log 2>&1 &
+  capture_relay_pid=$!
+  for i in $(seq 1 50); do
+    if [[ -f "$guest_dir/cli-captures/relay.ready" ]]; then
+      echo "cli_capture_relay=ready"
+      return 0
+    fi
+    if ! kill -0 "$capture_relay_pid" >/dev/null 2>&1; then
+      echo "isolation-limitation: trusted capture relay exited before becoming ready"
+      return 1
+    fi
+    sleep 0.1
+  done
+  echo "isolation-limitation: trusted capture relay did not become ready"
+  return 1
+}
+
+scan_guest_cli_captures() {
   local helper="$ROOT/workload/cli_captures.py"
   local scan_out scan_rc=1
   if [[ ! -f "$helper" ]]; then
     echo "isolation-limitation: trusted-side CLI capture scanner is missing"
     return 1
   fi
+  if [[ -z "${capture_private_dir:-}" || ! -d "$capture_private_dir" ]]; then
+    echo "isolation-limitation: launcher-private CLI captures are missing"
+    return 1
+  fi
   if [[ -z "${GITHUB_TOKEN:-}" || -z "${CURSOR_API_KEY:-}" ]]; then
-    rm -f "$guest_dir/cli-captures/"* 2>/dev/null || true
     echo "isolation-limitation: trusted-side CLI output scan has no credential to compare"
     return 1
   fi
   scan_out="$(mktemp /tmp/v4-cli-scan.XXXXXX)" || {
-    rm -f "$guest_dir/cli-captures/"* 2>/dev/null || true
     echo "isolation-limitation: trusted-side CLI output scan could not start"
     return 1
   }
   chmod 600 "$scan_out" || true
   set +e
   SCAN_SECRET="$GITHUB_TOKEN" SCAN_CURSOR_SECRET="$CURSOR_API_KEY" \
-    python3 "$helper" "$guest_dir/cli-captures" >"$scan_out" 2>/dev/null
+    python3 "$helper" "$capture_private_dir" >"$scan_out" 2>/dev/null
   scan_rc=$?
   set -e
   # The helper prints only status words. Refuse publication if either
@@ -387,17 +426,27 @@ with open(sys.argv[1], "rb") as handle:
 raise SystemExit(1 if any(secret in data for secret in secrets) else 0)
 PY
   then
-    rm -f "$scan_out" "$guest_dir/cli-captures/"* 2>/dev/null || true
+    rm -f "$scan_out"
     echo "isolation-limitation: trusted-side CLI output scan leaked the credential"
     return 1
   fi
   if [[ "$scan_rc" -eq 0 ]] \
     && grep -qx 'cli_output_scan=clean' "$scan_out" \
     && grep -qx 'cli_denial_reason=blocked-by-varlock-proxy' "$scan_out" \
-    && grep -qx 'agent_output_scan=clean' "$scan_out"; then
+    && grep -qx 'agent_output_scan=clean' "$scan_out" \
+    && grep -qx 'agent_cli_invocation=gh-api-user' "$scan_out" \
+    && grep -qx 'agent_cli_result=corroborated' "$scan_out" \
+    && grep -qx 'cli_capture_path=launcher' "$scan_out"; then
     cat "$scan_out"
     rm -f "$scan_out"
+    if [[ -e "$capture_private_dir/agent.stdout" || -e "$capture_private_dir/authorized.stdout" || -e "$capture_private_dir/unauthorized.stderr" ]]; then
+      echo "isolation-limitation: launcher-private CLI capture cleanup failed"
+      return 1
+    fi
     return 0
+  fi
+  if grep -q 'agent_cli_invocation=missing' "$scan_out" || grep -q 'agent_cli_result=uncorroborated' "$scan_out"; then
+    echo "isolation-limitation: Cursor Agent identity was not corroborated by an authorized GitHub CLI lookup"
   fi
   if grep -q 'cli_capture_scan=match' "$scan_out" || grep -q 'agent_output_scan=match' "$scan_out"; then
     echo "isolation-limitation: guest CLI or agent output contained a disposable credential"
@@ -406,7 +455,15 @@ PY
   else
     echo "isolation-limitation: trusted-side CLI output scan failed closed"
   fi
-  rm -f "$scan_out" "$guest_dir/cli-captures/"* 2>/dev/null || true
+  rm -f "$scan_out"
+  if [[ -n "${capture_private_dir:-}" && -d "$capture_private_dir" ]]; then
+    rm -f "$capture_private_dir/"agent.stdout "$capture_private_dir/"agent.stderr \
+      "$capture_private_dir/"authorized.stdout "$capture_private_dir/"authorized.stderr \
+      "$capture_private_dir/"unauthorized.stdout "$capture_private_dir/"unauthorized.stderr \
+      "$capture_private_dir/"gh.invocations || {
+      echo "isolation-limitation: launcher-private CLI capture cleanup failed"
+    }
+  fi
   return 1
 }
 
@@ -754,6 +811,7 @@ run_docker_guest() {
 
   guest_dir="$(mktemp -d /tmp/v4-guest-work.XXXXXX)" || return 1
   prepare_guest_workdir "$guest_dir" || return 1
+  start_capture_relay "$guest_dir" || return 1
   install_docker_loopback_bridge "$PROXY_PORT" || return 1
 
   rm -f /tmp/v4-host-service.pid /tmp/v4-host-service.port
@@ -830,11 +888,12 @@ PY
   stop_host_service
   wait "$host_service_pid" >/dev/null 2>&1 || true
   stop_relay
-  # Scan the actual agent and CLI streams on the trusted side before any
-  # later publication. The guest never receives the real GitHub token for
-  # this check. The disposable Cursor key is compared privately and is not
-  # printed.
-  if ! scan_guest_cli_captures "$guest_dir"; then
+  stop_capture_relay
+  # Scan the launcher-private copies of the actual agent and CLI streams
+  # before any later publication. The guest never receives the real GitHub
+  # token for this check. The disposable Cursor key is compared privately
+  # and is not printed.
+  if ! scan_guest_cli_captures; then
     guest_rc=1
   fi
   if [[ "$watcher_rc" -ne 0 ]]; then

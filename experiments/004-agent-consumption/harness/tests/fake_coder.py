@@ -228,7 +228,11 @@ def handle_ssh(args: list[str]) -> int:
             if mode != "missing-agent":
                 print("guest-pass: guest Cursor Agent matches the planned pin")
                 print("github-agent-user: login=synthetic id=1")
+                print("github-agent-tool: login=synthetic id=1")
                 print("guest-pass: Cursor Agent completed authorized GitHub CLI user lookup through Varlock")
+                print("agent_cli_invocation=gh-api-user")
+                print("agent_cli_result=corroborated")
+                print("cli_capture_path=launcher")
                 print("guest-agent: PASSED")
             if mode != "missing-cli":
                 print("guest-pass: unauthorized GitHub CLI POST /user was rejected by proxy policy")
