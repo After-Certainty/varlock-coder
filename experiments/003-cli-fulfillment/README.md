@@ -204,4 +204,4 @@ Pinned GitHub CLI `2.107.0` can exercise authorized GitHub `GET /user` through V
 
 ## Recommended next steps
 
-V4 may start only after this reviewed pull request is merged, and only if later agent processes run inside the confined guest and use ordinary CLI tooling through that boundary. Do not treat this CLI result as agent consumption. Do not start V4 from an unrestricted workspace login user.
+V4 preserved confined-guest Cursor Agent consumption on focused live run `20261214030336-e13661`. Historical Cursor Agent run `20261214021708-5c5572` is preserved. The tightened V4 relay and corroboration gate remains in progress and has not been live-reverified. Do not treat this CLI result as a substitute for that agent result. Do not start a later agent from an unrestricted workspace login user. V5 stays planned.
