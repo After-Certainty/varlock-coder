@@ -2,6 +2,7 @@
 # Trusted launcher: inventory, select the docker guest, then run guest probes.
 # Never echo credential values.
 set -euo pipefail
+export PYTHONUNBUFFERED=1
 
 ROOT="${1:?experiment directory is required}"
 cd "$ROOT"
@@ -22,6 +23,7 @@ relay_job_pid=""
 host_service_pid=""
 watcher_pid=""
 capture_relay_pid=""
+capture_relay_rc=0
 capture_private_dir=""
 
 run_limited() {
@@ -34,12 +36,14 @@ run_limited() {
 stop_pid() {
   local pid="$1"
   [[ -n "$pid" ]] || return 0
+  pkill -TERM -P "$pid" >/dev/null 2>&1 || true
   kill -TERM "$pid" >/dev/null 2>&1 || true
   local i
   for i in $(seq 1 20); do
     kill -0 "$pid" >/dev/null 2>&1 || return 0
     sleep 0.1
   done
+  pkill -KILL -P "$pid" >/dev/null 2>&1 || true
   kill -KILL "$pid" >/dev/null 2>&1 || true
 }
 
@@ -98,11 +102,54 @@ stop_host_service() {
 
 stop_capture_relay() {
   local pid="${capture_relay_pid:-}"
+  local rc=0
+  local wait_rc=0
+  local deadline
   if [[ -n "$pid" ]]; then
     kill -TERM "$pid" >/dev/null 2>&1 || true
-    wait "$pid" >/dev/null 2>&1 || true
+    deadline=$((SECONDS + 8))
+    while kill -0 "$pid" >/dev/null 2>&1; do
+      if (( SECONDS >= deadline )); then
+        kill -KILL "$pid" >/dev/null 2>&1 || true
+        rc=1
+        break
+      fi
+      sleep 0.1
+    done
+    set +e
+    wait "$pid"
+    wait_rc=$?
+    set -e
+    if [[ "$wait_rc" -ne 0 ]]; then
+      rc="$wait_rc"
+    fi
   fi
   capture_relay_pid=""
+  capture_relay_rc="$rc"
+  return "$rc"
+}
+
+cleanup_private_captures() {
+  if [[ -n "${capture_private_dir:-}" && -d "$capture_private_dir" ]]; then
+    rm -f "$capture_private_dir/"agent.stdout "$capture_private_dir/"agent.stderr \
+      "$capture_private_dir/"authorized.stdout "$capture_private_dir/"authorized.stderr \
+      "$capture_private_dir/"unauthorized.stdout "$capture_private_dir/"unauthorized.stderr \
+      "$capture_private_dir/"gh.invocations "$capture_private_dir/"relay.status || {
+      echo "isolation-limitation: launcher-private CLI capture cleanup failed"
+      return 1
+    }
+  fi
+  return 0
+}
+
+relay_status_complete() {
+  local status_file="${capture_private_dir:-}/relay.status"
+  local name
+  [[ -f "$status_file" && ! -L "$status_file" ]] || return 1
+  for name in agent.stdout agent.stderr authorized.stdout authorized.stderr unauthorized.stdout unauthorized.stderr gh.invocations; do
+    grep -qx "${name}=copied" "$status_file" || return 1
+  done
+  return 0
 }
 
 cleanup_boundary() {
@@ -396,8 +443,19 @@ scan_guest_cli_captures() {
     echo "isolation-limitation: launcher-private CLI captures are missing"
     return 1
   fi
+  if [[ "${capture_relay_rc:-1}" -ne 0 ]]; then
+    echo "isolation-limitation: trusted capture relay did not shut down cleanly"
+    cleanup_private_captures || true
+    return 1
+  fi
+  if ! relay_status_complete; then
+    echo "isolation-limitation: trusted capture relay did not copy every stream completely"
+    cleanup_private_captures || true
+    return 1
+  fi
   if [[ -z "${GITHUB_TOKEN:-}" || -z "${CURSOR_API_KEY:-}" ]]; then
     echo "isolation-limitation: trusted-side CLI output scan has no credential to compare"
+    cleanup_private_captures || true
     return 1
   fi
   scan_out="$(mktemp /tmp/v4-cli-scan.XXXXXX)" || {
@@ -456,14 +514,7 @@ PY
     echo "isolation-limitation: trusted-side CLI output scan failed closed"
   fi
   rm -f "$scan_out"
-  if [[ -n "${capture_private_dir:-}" && -d "$capture_private_dir" ]]; then
-    rm -f "$capture_private_dir/"agent.stdout "$capture_private_dir/"agent.stderr \
-      "$capture_private_dir/"authorized.stdout "$capture_private_dir/"authorized.stderr \
-      "$capture_private_dir/"unauthorized.stdout "$capture_private_dir/"unauthorized.stderr \
-      "$capture_private_dir/"gh.invocations || {
-      echo "isolation-limitation: launcher-private CLI capture cleanup failed"
-    }
-  fi
+  cleanup_private_captures || true
   return 1
 }
 
@@ -733,6 +784,91 @@ print("loopback_control_without_token=rejected")
 PY
 }
 
+observe_agent_cli() {
+  local guest_dir="$1"
+  python3 - "$guest_dir" "${docker_cmd[*]}" <<'PY'
+import os, subprocess, sys, time
+
+guest_dir, docker = sys.argv[1], sys.argv[2].split()
+begin = os.path.join(guest_dir, "agent-phase.begin")
+end = os.path.join(guest_dir, "agent-phase.end")
+
+def run(args):
+    return subprocess.check_output(docker + args, text=True, timeout=20)
+
+def guest_id():
+    try:
+        rows = run(["ps", "--format", "{{.ID}} {{.Image}} {{.Command}}"])
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    for line in rows.splitlines():
+        parts = line.split(" ", 2)
+        if len(parts) < 2:
+            continue
+        cid, image = parts[0], parts[1]
+        command = parts[2] if len(parts) > 2 else ""
+        if "guest-boundary.sh" in command or "varlock-coder-v4-guest" in image:
+            return cid
+    return ""
+
+def tokens(args):
+    return args.replace("\0", " ").split()
+
+def pinned_lookup(args):
+    parts = tokens(args)
+    if not any(part.endswith("/usr/local/libexec/varlock-gh") or part == "/usr/local/libexec/varlock-gh" for part in parts):
+        return False
+    if "api" not in parts or not any(part in ("user", "/user") for part in parts):
+        return False
+    mutating = {"POST", "PUT", "PATCH", "DELETE", "post", "put", "patch", "delete"}
+    for index, part in enumerate(parts):
+        if part in ("--method", "-X") and index + 1 < len(parts) and parts[index + 1] in mutating:
+            return False
+    return True
+
+def observed_in(rows):
+    processes = {}
+    for line in rows.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) < 3 or not parts[0].isdigit() or not parts[1].isdigit():
+            continue
+        processes[parts[0]] = (parts[1], parts[2])
+    for pid, (_ppid, args) in processes.items():
+        if not pinned_lookup(args):
+            continue
+        current = pid
+        seen = set()
+        while current and current not in seen and current in processes:
+            seen.add(current)
+            parent, cmdline = processes[current]
+            if "cursor-agent" in cmdline:
+                return True
+            current = parent
+    return False
+
+observed = False
+deadline = time.time() + 780
+while time.time() < deadline:
+    cid = guest_id()
+    if not cid:
+        break
+    phase_open = os.path.isfile(begin) and not os.path.isfile(end)
+    if phase_open and not observed:
+        try:
+            rows = run(["top", cid, "-eo", "pid,ppid,args"])
+        except (OSError, subprocess.SubprocessError):
+            rows = ""
+        if observed_in(rows):
+            observed = True
+    time.sleep(0.05)
+if observed:
+    print("agent_cli_process=observed")
+    raise SystemExit(0)
+print("isolation-limitation: pinned GitHub CLI lookup was not observed during the agent phase")
+raise SystemExit(1)
+PY
+}
+
 watch_guest_boundary() {
   local guest_dir="$1"
   local port="$2"
@@ -762,6 +898,9 @@ watch_guest_boundary() {
       elif ! echo "ok" >"$guest_dir/launcher-inspect.ok"; then
         echo "isolation-limitation: launcher inspect marker could not be written"
         rc=1
+      elif ! observe_agent_cli "$guest_dir"; then
+        echo "isolation-limitation: trusted-side agent-phase CLI observation failed"
+        rc=1
       fi
     fi
     if [[ "$rc" -ne 0 ]]; then
@@ -776,6 +915,7 @@ watch_guest_boundary() {
   grep -q 'outside_relay_tcp=rejected' "$log" || return 1
   grep -q 'unauthorized_control=rejected' "$log" || return 1
   grep -q 'loopback_control_without_token_http=403' "$log" || return 1
+  grep -q 'agent_cli_process=observed' "$log" || return 1
   return 0
 }
 
@@ -888,7 +1028,10 @@ PY
   stop_host_service
   wait "$host_service_pid" >/dev/null 2>&1 || true
   stop_relay
-  stop_capture_relay
+  if ! stop_capture_relay; then
+    echo "isolation-limitation: trusted capture relay did not shut down cleanly"
+    guest_rc=1
+  fi
   # Scan the launcher-private copies of the actual agent and CLI streams
   # before any later publication. The guest never receives the real GitHub
   # token for this check. The disposable Cursor key is compared privately
@@ -900,6 +1043,7 @@ PY
     echo "isolation-limitation: trusted-side runtime or outside-channel checks failed"
     return 1
   fi
+  grep -q 'agent_cli_process=observed' "$watcher_log" || return 1
   grep -q 'docker_inspect_guest=passed' "$watcher_log" || return 1
   grep -q 'outside_relay_tcp=rejected' "$watcher_log" || return 1
   grep -q 'unauthorized_control=rejected' "$watcher_log" || return 1

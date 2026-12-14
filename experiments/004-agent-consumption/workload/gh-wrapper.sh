@@ -4,7 +4,13 @@
 # Never prints credential values.
 set -euo pipefail
 
-REAL_GH="${VARLOCK_GH_REAL:-/usr/local/libexec/varlock-gh}"
+# Live guests always use the pinned GitHub CLI. VARLOCK_GH_REAL is a
+# credential-free test seam and is ignored unless the test flag is set.
+if [[ "${VARLOCK_GH_WRAPPER_TEST:-}" == "1" && -n "${VARLOCK_GH_REAL:-}" ]]; then
+  REAL_GH="$VARLOCK_GH_REAL"
+else
+  REAL_GH="/usr/local/libexec/varlock-gh"
+fi
 CAPTURE_DIR="${VARLOCK_CLI_CAPTURE_DIR:-}"
 
 classify_invocation() {

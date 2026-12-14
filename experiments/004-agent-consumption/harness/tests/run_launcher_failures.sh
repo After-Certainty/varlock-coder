@@ -47,7 +47,10 @@ done
 exec "$@"
 '
 
-  write_stub "$STUB_DIR/varlock" '
+  cat >"$STUB_DIR/varlock" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+
 if [[ "${1:-}" == "--version" ]]; then
   echo "1.26.0"
   exit 0
@@ -60,18 +63,68 @@ if [[ "${1:-}" == "proxy" && "${2:-}" == "run" ]]; then
     fi
   done
   touch "$V4_STUB_STATE/guest-running"
+  # The launcher creates the guest directory immediately before the
+  # guest command. Bind to that newest directory and ignore older leftovers.
+  guest_dir=""
+  for _ in $(seq 1 50); do
+    guest_dir="$(ls -td /tmp/v4-guest-work.* 2>/dev/null | head -n 1 || true)"
+    [[ -n "$guest_dir" ]] && break
+    sleep 0.1
+  done
   deadline=$((SECONDS + 12))
   while (( SECONDS < deadline )); do
-    if compgen -G "/tmp/v4-guest-work.*/launcher-inspect.fail" >/dev/null; then
+    if [[ -n "$guest_dir" && -f "$guest_dir/launcher-inspect.fail" ]]; then
+      rm -f "$V4_STUB_STATE/guest-running"
       exit 1
+    fi
+    if [[ "${V4_INJECT_FAILURE:-}" == "relay-overflow" || "${V4_INJECT_FAILURE:-}" == "relay-failed" ]] \
+      && [[ -n "$guest_dir" && -f "$guest_dir/launcher-inspect.ok" ]]; then
+      printf 'begin\n' >"$guest_dir/agent-phase.begin"
+      sleep 0.4
+      python3 - "$guest_dir/cli-captures" "${V4_INJECT_FAILURE:-}" <<'PY'
+import os, sys, time
+fifo_dir, mode = sys.argv[1], sys.argv[2]
+denial = b"Blocked by the varlock credential proxy: POST /user is not allowed\n"
+identity = b'{"login":"synthetic","id":1}\n'
+
+def write_fifo(name, data):
+    path = os.path.join(fifo_dir, name)
+    fd = os.open(path, os.O_WRONLY)
+    try:
+        view = memoryview(data)
+        while view:
+            written = os.write(fd, view)
+            if written <= 0:
+                raise RuntimeError("capture FIFO write did not complete")
+            view = view[written:]
+    finally:
+        os.close(fd)
+
+if mode == "relay-overflow":
+    write_fifo("agent.stdout", b"x" * 1000001)
+else:
+    write_fifo("agent.stdout", identity)
+write_fifo("agent.stderr", b"\n")
+write_fifo("authorized.stdout", identity)
+write_fifo("authorized.stderr", b"\n")
+write_fifo("unauthorized.stdout", b"\n")
+write_fifo("unauthorized.stderr", denial)
+write_fifo("gh.invocations", b"invocation=authorized-api-user exit=0\n")
+PY
+      sleep 0.4
+      printf 'end\n' >"$guest_dir/agent-phase.end"
+      rm -f "$V4_STUB_STATE/guest-running"
+      exit 0
     fi
     sleep 0.2
   done
+  rm -f "$V4_STUB_STATE/guest-running"
   exit 0
 fi
 echo "stub varlock: unhandled $*" >&2
 exit 1
-'
+STUB
+  chmod +x "$STUB_DIR/varlock"
 
   write_stub "$STUB_DIR/curl" '
 # Inventory and outside-channel probes only. Never print credentials.
@@ -83,6 +136,12 @@ for arg in "$@"; do
 done
 if [[ "$url" == *"/external-ip" ]]; then
   printf "192.0.2.10"
+  exit 0
+fi
+# Outside-channel and loopback control probes ask curl for an HTTP status.
+# A missing session token must look like the Varlock HTTP 403, not an empty code.
+if [[ " $* " == *"%{http_code}"* ]]; then
+  printf "403"
   exit 0
 fi
 exit 0
@@ -136,6 +195,15 @@ case "$cmd" in
     if [[ -f "$state/guest-running" ]]; then
       echo "guest1 varlock-coder-v4-guest:local /bin/bash ./guest-boundary.sh"
       echo "fwd1 alpine/socat:1.8.0.0 socat"
+    fi
+    exit 0
+    ;;
+  top)
+    if [[ -f "$state/guest-running" ]]; then
+      echo "PID PPID COMMAND"
+      echo "10 1 /usr/local/bin/cursor-agent --print"
+      echo "11 10 /bin/bash /usr/local/bin/gh api user"
+      echo "12 11 /usr/local/libexec/varlock-gh api user --jq {login:.login,id:.id}"
     fi
     exit 0
     ;;
@@ -294,6 +362,89 @@ run_failure_case firewall "relay_listener=verified" "injected firewall failure"
 run_failure_case listener "relay_listener=verified" "docker gateway relay did not become ready"
 run_failure_case inspect "docker_inspect_guest=passed" "guest container is privileged"
 run_failure_case policy "relay_source=forwarder" "relay chain does not drop unmatched sources"
+
+run_relay_case() {
+  local inject="$1"
+  setup_case
+  if [[ "$inject" == "relay-failed" ]]; then
+    cat >"$ROOT/workload/capture_relay.py" <<'PY'
+#!/usr/bin/env python3
+import os, signal, sys, time
+fifo_dir, private_dir = sys.argv[1], sys.argv[2]
+os.makedirs(fifo_dir, exist_ok=True)
+os.makedirs(private_dir, mode=0o700, exist_ok=True)
+streams = (
+    "agent.stdout", "agent.stderr", "authorized.stdout", "authorized.stderr",
+    "unauthorized.stdout", "unauthorized.stderr", "gh.invocations",
+)
+for name in streams:
+    path = os.path.join(fifo_dir, name)
+    if os.path.lexists(path):
+        os.unlink(path)
+    os.mkfifo(path, 0o666)
+with open(os.path.join(fifo_dir, "relay.ready"), "w", encoding="utf-8") as handle:
+    handle.write("ready\n")
+stop = False
+def request_stop(signum, frame):
+    global stop
+    stop = True
+signal.signal(signal.SIGTERM, request_stop)
+while not stop:
+    time.sleep(0.05)
+identity = '{"login":"synthetic","id":1}\n'
+denial = "Blocked by the varlock credential proxy: POST /user is not allowed\n"
+bodies = {
+    "agent.stdout": identity,
+    "agent.stderr": "\n",
+    "authorized.stdout": identity,
+    "authorized.stderr": "\n",
+    "unauthorized.stdout": "\n",
+    "unauthorized.stderr": denial,
+    "gh.invocations": "invocation=authorized-api-user exit=0\n",
+}
+for name, body in bodies.items():
+    with open(os.path.join(private_dir, name), "w", encoding="utf-8") as handle:
+        handle.write(body)
+with open(os.path.join(private_dir, "relay.status"), "w", encoding="utf-8") as handle:
+    for name in streams:
+        handle.write(f"{name}=copied\n")
+raise SystemExit(1)
+PY
+    chmod +x "$ROOT/workload/capture_relay.py"
+  fi
+  export V4_INJECT_FAILURE="$inject"
+  local outfile="$CASE_DIR/out.log"
+  set +e
+  env PATH="$STUB_DIR:$PATH" \
+    V4_STUB_STATE="$V4_STUB_STATE" \
+    V4_INJECT_FAILURE="$inject" \
+    RELAY_PIDFILE="$CASE_DIR/relay.pid" \
+    VARLOCK_V4_TEST_OFFLINE=1 \
+    GITHUB_TOKEN="synth-v4-cli-token-DO-NOT-USE" \
+    CURSOR_API_KEY="synth-v4-cursor-key-DO-NOT-USE" \
+    DOCKER_TIMEOUT_SEC=10 \
+    GUEST_TIMEOUT_SEC=20 \
+    WATCHER_TIMEOUT_SEC=20 \
+    INSTALL_TIMEOUT_SEC=10 \
+    bash "$ROOT/workload/run-boundary.sh" "$ROOT" >"$outfile" 2>&1
+  local rc=$?
+  set -e
+  if [[ "$rc" -eq 0 ]]; then
+    fail_case "injected ${inject} failure was accepted"
+    cat "$outfile" >&2 || true
+  elif grep -q 'docker_mediation=passed' "$outfile" || grep -q 'agent_cli_result=corroborated' "$outfile"; then
+    fail_case "injected ${inject} failure still published a clean capture result"
+    cat "$outfile" >&2 || true
+  elif ! grep -q 'trusted capture relay' "$outfile"; then
+    fail_case "injected ${inject} failure did not fail closed on the capture relay"
+    cat "$outfile" >&2 || true
+  else
+    pass "injected ${inject} failure does not accept otherwise valid capture markers"
+  fi
+}
+
+run_relay_case relay-overflow
+run_relay_case relay-failed
 
 if ((fail)); then
   exit 1

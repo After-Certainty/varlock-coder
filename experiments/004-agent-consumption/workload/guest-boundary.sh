@@ -444,6 +444,9 @@ else
   fi
 fi
 
+# Phase markers bound the trusted-side process observation window. They are
+# not themselves evidence that the pinned GitHub CLI ran.
+printf 'begin\n' >./agent-phase.begin
 agent_body="$(mktemp)"
 agent_err="$(mktemp)"
 agent_rc=1
@@ -475,6 +478,7 @@ if command -v cursor-agent >/dev/null 2>&1; then
   fi
   set -e
 fi
+printf 'end\n' >./agent-phase.end
 if [[ "$agent_rc" -eq 0 ]]; then
   if python3 - "$agent_body" "$agent_err" <<'PY'
 import json, re, sys

@@ -110,7 +110,7 @@ export VARLOCK_V4_CURSOR_API_KEY=...     # disposable Cursor key; do not commit 
 bash experiments/004-agent-consumption/harness/run.sh
 ```
 
-The harness refuses to start without `VARLOCK_CODER_V4_LIVE=1`, refuses to run from `gcp-dev`, refuses colliding `v4c-*` names, records the authenticated owner and created resource IDs, and deletes only those IDs. Absence is checked by recorded ID, not by name alone. Lookup, parse, or secret-scan failures fail closed and retain the recovery manifest. Captured workspace output is scanned privately before display for both disposable credentials. After the guest exits, the trusted launcher scans the captured Cursor Agent and `gh` stdout and stderr, deletes those captures, and fails closed on a match, a missing capture, or a scan error. The guest never receives the real GitHub token for that scan. CLI acceptance requires disposable `VARLOCK_V4_GITHUB_TOKEN` and `VARLOCK_V4_CURSOR_API_KEY`, a clean trusted-side agent and CLI output scan, and Varlock's denial prefix for unauthorized `gh` `POST /user`. Generic HTTP 403 text is not proxy-denial evidence.
+The harness refuses to start without `VARLOCK_CODER_V4_LIVE=1`, refuses to run from `gcp-dev`, refuses colliding `v4c-*` names, records the authenticated owner and created resource IDs, and deletes only those IDs. Absence is checked by recorded ID, not by name alone. Lookup, parse, or secret-scan failures fail closed and retain the recovery manifest. Captured workspace output is scanned privately before display for both disposable credentials. After the guest exits, the trusted launcher scans the captured Cursor Agent and `gh` stdout and stderr, deletes those captures, and fails closed on a match, a missing capture, or a scan error. The guest never receives the real GitHub token for that scan. CLI acceptance requires disposable `VARLOCK_V4_GITHUB_TOKEN` and `VARLOCK_V4_CURSOR_API_KEY`, a clean trusted-side agent and CLI output scan, and Varlock's denial prefix for unauthorized `gh` `POST /user`. Generic HTTP 403 text is not proxy-denial evidence. The current gate also requires successful bounded relay shutdown, complete copy status for every expected stream, pinned original capture FIFOs that the relay does not reopen by guest path, an exact successful authorized invocation record, and trusted-side observation of the pinned GitHub CLI process during the agent phase.
 
 Do not use the ordinary `gh` keyring token or the operator's saved Cursor login as the experiment credential. Do not use `@proxy=passthrough`. Do not run Cursor Agent as the unrestricted workspace user and treat that as V4 success. Do not weaken the negative cases to obtain a passing result.
 
@@ -141,6 +141,10 @@ Negative / refusal, credential-free:
 - Generic HTTP 403 CLI output is not accepted as a Varlock proxy block
 - Missing agent result or missing trusted-side scan is not accepted
 - Schema keeps strict egress, a narrow GitHub allow rule, the observed Cursor API host, and no passthrough
+- A failed or overflowed capture relay is not accepted, even when identity and denial markers otherwise look valid
+- A replaced capture FIFO is rejected, and a symlink in place of a FIFO is refused before the relay becomes ready
+- A failed authorized invocation, or a fabricated invocation marker without `exit=0`, is not corroborated
+- Missing trusted-side observation of the pinned GitHub CLI process is not accepted
 
 ## Sanitized evidence
 
@@ -171,7 +175,7 @@ Recorded negative results from the same guest:
 
 The launcher exited 0, and the harness accepted the run under the earlier gate. Experiment-owned workspace `v4c-w-20261214021708-5c5572` and template `v4c-20261214021708-5c5572` were destroyed. Protected `gcp-dev` and `gcp-development` remained. Isolated `v1c-varlock` and `v1c-work` remained.
 
-The corrected gate now requires:
+The earlier corrected gate required:
 
 - a GitHub CLI wrapper invocation record for authorized `gh api user`
 - launcher-private copies of the agent streams and the authorized and unauthorized `gh` streams
@@ -179,7 +183,7 @@ The corrected gate now requires:
 - rejection of a successful agent response that has no CLI invocation
 - fail-closed handling of symlinked capture paths and capture cleanup errors
 
-Focused live run `20261214030336-e13661` exercised that corrected gate in a fresh Debian 12 GCE workspace. At that execution, Cursor Agent installer `2026.12.10-bbb5732`, GitHub CLI `v2.107.0`, and Varlock CLI `varlock@1.26.0` remained current. The workspace reported Varlock `1.26.0`. The guest reported `gh version 2.107.0 (2026-12-10)` and Cursor Agent `2026.12.10-bbb5732`. Cursor Agent again ran inside the confined docker guest.
+Focused live run `20261214030336-e13661` exercised that earlier corrected gate in a fresh Debian 12 GCE workspace. At that execution, Cursor Agent installer `2026.12.10-bbb5732`, GitHub CLI `v2.107.0`, and Varlock CLI `varlock@1.26.0` remained current. The workspace reported Varlock `1.26.0`. The guest reported `gh version 2.107.0 (2026-12-10)` and Cursor Agent `2026.12.10-bbb5732`. Cursor Agent again ran inside the confined docker guest.
 
 Recorded positive results from the corrected gate:
 
@@ -199,7 +203,9 @@ Recorded negative results from the same guest:
 - Published harness output scanned clean for both disposable credentials.
 - Launcher loopback control without a session token returned HTTP 403. Public-interface relay TCP was rejected.
 
-The launcher exited 0. Experiment-owned workspace `v4c-w-20261214030336-e13661` and template `v4c-20261214030336-e13661` were destroyed. Protected `gcp-dev` and `gcp-development` remained. Isolated `v1c-varlock` and `v1c-work` remained.
+The launcher exited 0. Experiment-owned workspace `v4c-w-20261214030336-e13661` and template `v4c-20261214030336-e13661` were destroyed. Protected `gcp-dev` and `gcp-development` remained. Isolated `v1c-varlock` and `v1c-work` remained. That run is preserved as evidence for the earlier corrected gate.
+
+Review then required a tighter gate. The capture relay now pins the original FIFO descriptors before the guest starts, rejects a replaced path, and never reopens a guest-controlled path. Relay shutdown is bounded, and acceptance requires a zero relay exit and complete copy status for every expected stream. Raw captures are removed when the relay fails. The scanner requires the exact successful invocation line `invocation=authorized-api-user exit=0` and rejects a failed authorized exit or a marker-only record. The live wrapper always invokes `/usr/local/libexec/varlock-gh`. During the agent phase, the trusted launcher samples the guest process table and requires that pinned GitHub CLI lookup under a Cursor Agent ancestor. Credential-free regressions cover a failed or overflowed relay with otherwise valid identity and denial markers, a FIFO replacement after pin, a symlink in place of a FIFO, a failed authorized invocation with a matching identity, a fabricated marker and result pair, and missing process observation. No new live run was performed. The tightened gate has not been live-reverified.
 
 Required guest agent configuration for this result:
 
@@ -223,11 +229,12 @@ Cursor `--force`, `--trust`, and `--sandbox disabled` are tool policy. They are 
 - This dogfood GCP project currently has no Cloud NAT, so the workspace used a public IP.
 - Later agents that run as the unrestricted workspace user do not inherit this guest boundary.
 - Coder, the GCE instance, startup scripts, and the workspace user remain trusted.
+- Focused live run `20261214030336-e13661` did not require successful bounded relay shutdown, complete relay status, pinned original FIFOs, an exact successful invocation record, or trusted-side process observation. Those requirements are implemented and covered by credential-free regressions. They have not been live-reverified.
 
 ## Architectural findings
 
-Focused live run `20261214030336-e13661` recorded ordinary CLI consumption by confined-guest Cursor Agent under the corrected gate. The guest used pinned GitHub CLI through Varlock, the trusted launcher corroborated that authorized `gh api user` invocation against the agent identity, and the scanned streams were launcher-private copies. Historical run `20261214021708-5c5572` remains preserved and is not rewritten as this gate. The GitHub allowlist was not widened, and no Cursor-specific Varlock integration was added. Observed agent compliance remains behavioral evidence. The confined guest remains the enforcement boundary.
+Focused live run `20261214030336-e13661` recorded ordinary CLI consumption by confined-guest Cursor Agent under the earlier corrected gate. The guest used pinned GitHub CLI through Varlock, the trusted launcher corroborated that authorized `gh api user` invocation against the agent identity, and the scanned streams were launcher-private copies. Historical run `20261214021708-5c5572` remains preserved and is not rewritten as that gate. The later relay, FIFO-pin, exact-invocation, and process-observation requirements are implemented and covered by credential-free regressions. They are not live evidence. The GitHub allowlist was not widened, and no Cursor-specific Varlock integration was added. Observed agent compliance remains behavioral evidence. The confined guest remains the enforcement boundary.
 
 ## Recommended next steps
 
-Preserve both live runs. V5 stays planned. Do not start Runtime Conditions work in this milestone. Do not treat agent compliance as isolation. Do not start V5 from an unmerged V4 pull request.
+Preserve both live runs. Live-reverify the tightened gate before treating V4 as complete. V4 remains in progress. V5 stays planned. Do not start Runtime Conditions work in this milestone. Do not treat agent compliance as isolation. Do not start V5 from an unmerged V4 pull request.

@@ -160,6 +160,32 @@ else
   pass "successful agent output with no GitHub CLI invocation fails closed"
 fi
 
+failed_dir="$CASE_DIR/failed-exit"
+write_captures "$failed_dir"
+printf '%s\n' 'invocation=authorized-api-user exit=1' >"$failed_dir/gh.invocations"
+if run_helper "$failed_dir" "$CASE_DIR/failed-exit.log"; then
+  fail_case "failed authorized invocation with a matching identity was accepted"
+elif grep -q 'agent_cli_result=corroborated' "$CASE_DIR/failed-exit.log"; then
+  fail_case "failed authorized invocation was recorded as corroborated"
+elif [[ -e "$failed_dir/agent.stdout" ]]; then
+  fail_case "failed-invocation regression left capture files in place"
+else
+  pass "failed authorized invocation with a matching identity fails closed"
+fi
+
+fabricated_marker_dir="$CASE_DIR/fabricated-marker"
+write_captures "$fabricated_marker_dir"
+printf '%s\n' 'invocation=authorized-api-user' >"$fabricated_marker_dir/gh.invocations"
+if run_helper "$fabricated_marker_dir" "$CASE_DIR/fabricated-marker.log"; then
+  fail_case "fabricated invocation marker and matching result were accepted"
+elif grep -q 'agent_cli_result=corroborated' "$CASE_DIR/fabricated-marker.log"; then
+  fail_case "fabricated marker and result pair was recorded as corroborated"
+elif [[ -e "$fabricated_marker_dir/authorized.stdout" ]]; then
+  fail_case "fabricated-marker regression left capture files in place"
+else
+  pass "fabricated invocation marker and matching result fail closed"
+fi
+
 mismatch_dir="$CASE_DIR/mismatch"
 write_captures "$mismatch_dir"
 printf '%s\n' '{"login":"other-user","id":99}' >"$mismatch_dir/authorized.stdout"
@@ -266,15 +292,25 @@ if [[ "$ready" -ne 1 ]]; then
 else
   printf '%s\n' '{"login":"synthetic","id":1}' >"$fifo_dir/agent.stdout"
   printf '\n' >"$fifo_dir/agent.stderr"
-  VARLOCK_GH_REAL="$fake_gh" VARLOCK_CLI_CAPTURE_DIR="$fifo_dir" \
+  VARLOCK_GH_WRAPPER_TEST=1 VARLOCK_GH_REAL="$fake_gh" VARLOCK_CLI_CAPTURE_DIR="$fifo_dir" \
     bash "$EXP_DIR/workload/gh-wrapper.sh" api user --jq '{login:.login,id:.id}' >"$relay_dir/authorized.out"
   set +e
-  VARLOCK_GH_REAL="$fake_gh" VARLOCK_CLI_CAPTURE_DIR="$fifo_dir" \
+  VARLOCK_GH_WRAPPER_TEST=1 VARLOCK_GH_REAL="$fake_gh" VARLOCK_CLI_CAPTURE_DIR="$fifo_dir" \
     bash "$EXP_DIR/workload/gh-wrapper.sh" api --method POST user >"$relay_dir/unauthorized.out" 2>"$relay_dir/unauthorized.err"
   set -e
   kill -TERM "$relay_pid"
-  wait "$relay_pid" || true
-  if run_helper "$private_dir" "$relay_dir/scan.log"; then
+  set +e
+  wait "$relay_pid"
+  relay_rc=$?
+  set -e
+  if [[ "$relay_rc" -ne 0 ]]; then
+    fail_case "capture relay exited nonzero after a complete capture"
+    cat "$relay_dir/relay.log" >&2 || true
+  elif ! grep -qx 'agent.stdout=copied' "$private_dir/relay.status" \
+    || ! grep -qx 'gh.invocations=copied' "$private_dir/relay.status"; then
+    fail_case "capture relay did not record complete status for every stream"
+    cat "$private_dir/relay.status" >&2 || true
+  elif run_helper "$private_dir" "$relay_dir/scan.log"; then
     if contains_secret "$relay_dir/scan.log" "$SYNTH_TOKEN" || contains_secret "$private_dir" "$SYNTH_TOKEN"; then
       fail_case "relay capture scan retained or printed a synthetic credential"
     elif ! grep -qx 'agent_cli_result=corroborated' "$relay_dir/scan.log" \
@@ -289,6 +325,56 @@ else
     cat "$relay_dir/scan.log" >&2 || true
     cat "$relay_dir/relay.log" >&2 || true
   fi
+fi
+
+replace_dir="$CASE_DIR/relay-replace"
+replace_fifos="$replace_dir/fifos"
+replace_private="$replace_dir/private"
+mkdir -p "$replace_fifos" "$replace_private"
+python3 "$EXP_DIR/workload/capture_relay.py" "$replace_fifos" "$replace_private" >"$replace_dir/relay.log" 2>&1 &
+replace_pid=$!
+replace_ready=0
+for _ in $(seq 1 50); do
+  if [[ -f "$replace_fifos/relay.ready" ]]; then
+    replace_ready=1
+    break
+  fi
+  sleep 0.1
+done
+if [[ "$replace_ready" -ne 1 ]]; then
+  fail_case "capture relay did not become ready before the replacement regression"
+  kill -TERM "$replace_pid" >/dev/null 2>&1 || true
+else
+  rm -f "$replace_fifos/agent.stdout"
+  ln -s /dev/null "$replace_fifos/agent.stdout"
+  printf '%s\n' '{"login":"synthetic","id":1}' >"$replace_dir/attacker.stdout"
+  kill -TERM "$replace_pid"
+  set +e
+  wait "$replace_pid"
+  replace_rc=$?
+  set -e
+  if [[ "$replace_rc" -eq 0 ]]; then
+    fail_case "capture relay accepted a replaced FIFO path"
+  elif grep -q 'cli_capture_relay=stopped' "$replace_dir/relay.log"; then
+    fail_case "capture relay reported a clean stop after a FIFO replacement"
+  else
+    pass "capture relay rejects a FIFO replacement and does not follow the guest path"
+  fi
+fi
+
+symlink_fifo_dir="$CASE_DIR/relay-symlink"
+symlink_fifos="$symlink_fifo_dir/fifos"
+symlink_private="$symlink_fifo_dir/private"
+mkdir -p "$symlink_fifos" "$symlink_private"
+ln -s /dev/null "$symlink_fifos/agent.stdout"
+set +e
+python3 "$EXP_DIR/workload/capture_relay.py" "$symlink_fifos" "$symlink_private" >"$symlink_fifo_dir/relay.log" 2>&1
+symlink_rc=$?
+set -e
+if [[ "$symlink_rc" -eq 0 ]] || [[ -f "$symlink_fifos/relay.ready" ]]; then
+  fail_case "capture relay followed or accepted a symlink in place of a FIFO"
+else
+  pass "capture relay refuses a symlink before pinning the original FIFO"
 fi
 
 if ((fail)); then

@@ -233,6 +233,8 @@ def handle_ssh(args: list[str]) -> int:
                 print("agent_cli_invocation=gh-api-user")
                 print("agent_cli_result=corroborated")
                 print("cli_capture_path=launcher")
+                if mode != "missing-process":
+                    print("agent_cli_process=observed")
                 print("guest-agent: PASSED")
             if mode != "missing-cli":
                 print("guest-pass: unauthorized GitHub CLI POST /user was rejected by proxy policy")

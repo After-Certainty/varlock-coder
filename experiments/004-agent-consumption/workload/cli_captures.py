@@ -8,7 +8,8 @@ never printed. Capture files are deleted before exit.
 Exit 0 only when the capture directory is a real directory, every required
 capture is a regular file, both secret scans are clean, the unauthorized
 streams contain Varlock's denial prefix, and the authorized gh streams
-corroborate the agent identity. Any other outcome fails closed.
+corroborate the agent identity, and the invocation record is exactly one
+successful authorized lookup. Any other outcome fails closed.
 """
 
 from __future__ import annotations
@@ -153,7 +154,13 @@ def main() -> int:
                 if DENIAL_PREFIX in combined:
                     denial = "blocked-by-varlock-proxy"
                 invocations = bodies["gh.invocations"].decode("utf-8", "replace")
-                if "invocation=authorized-api-user" in invocations:
+                lines = [line.strip() for line in invocations.splitlines() if line.strip()]
+                success = "invocation=authorized-api-user exit=0"
+                failed_authorized = any(
+                    line.startswith("invocation=authorized-api-user exit=") and line != success
+                    for line in lines
+                )
+                if success in lines and not failed_authorized:
                     invocation = "gh-api-user"
                 agent_text = (
                     bodies["agent.stdout"].decode("utf-8", "replace")

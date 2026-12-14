@@ -85,6 +85,15 @@ else
 fi
 
 setup_case
+if run_harness "$CASE_DIR/out/missing-process.log" \
+  VARLOCK_V4_GITHUB_TOKEN="$SYNTH_TOKEN" VARLOCK_V4_CURSOR_API_KEY="$SYNTH_CURSOR" FAKE_BOUNDARY_MODE="missing-process" \
+  RUN_ID="missingproc1" TEMPLATE_NAME="v4c-missingproc1" WS_NAME="v4c-w-missingproc1"; then
+  fail_case "boundary output without trusted-side CLI process observation was accepted"
+else
+  pass "missing trusted-side CLI process observation is not accepted"
+fi
+
+setup_case
 if run_harness "$CASE_DIR/out/leak.log" \
   VARLOCK_V4_GITHUB_TOKEN="$SYNTH_TOKEN" VARLOCK_V4_CURSOR_API_KEY="$SYNTH_CURSOR" FAKE_LEAK_TOKEN="$SYNTH_TOKEN" \
   RUN_ID="leak1" TEMPLATE_NAME="v4c-leak1" WS_NAME="v4c-w-leak1"; then
